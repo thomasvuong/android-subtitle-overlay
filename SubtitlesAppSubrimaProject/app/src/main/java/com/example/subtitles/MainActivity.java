@@ -34,6 +34,7 @@ import com.example.subtitles.model.audio.StreamAudioCapturer;
 import com.example.subtitles.util.AssetUtils;
 import com.example.subtitles.view.overlay.FloatingToggleButtonService;
 import com.example.subtitles.view.overlay.SubtitleOverlayService;
+import com.example.subtitles.util.AutoStartGate;
 import com.example.subtitles.view_model.MainPipeline;
 
 import java.io.IOException;
@@ -52,6 +53,9 @@ import java.util.concurrent.Executors;
  */
 public class MainActivity extends AppCompatActivity {
     private static final String TAG = "MainActivity";
+
+    /// Saved state: recreated by a configuration change while the subtitles were off
+    private static final String STATE_KEEP_OFF = "keep_off";
 
     /// Request codes
     private static final int REQUEST_RECORD_AUDIO = 1001;
@@ -86,8 +90,14 @@ public class MainActivity extends AppCompatActivity {
     /// Audio source (mic or playback) the capture service was last started with; null = never
     private Boolean serviceMicMode = null;
 
-    /// Tracks if FloatingToggleButtonService listener has been registered
-    private boolean secListenerRegistered = false;
+    /// Decides when opening the app may start the subtitles by itself
+    private final AutoStartGate autoStartGate = new AutoStartGate();
+
+    /// Set when the floating switch must be turned on as soon as its service has a listener
+    private boolean pendingTurnOn = false;
+
+    /// True once the extra-model download flow has been started in this activity
+    private boolean modelFlowStarted = false;
 
     /// Tracks whether startup was requested before RECORD_AUDIO was granted
     private boolean pendingStartAfterAudioPermission = false;
@@ -141,29 +151,29 @@ public class MainActivity extends AppCompatActivity {
         public void onReceive(Context context, Intent intent) {
             if ("com.example.subtitles.ACTION_TOGGLE_SERVICE_READY".equals(intent.getAction())) {
                 Log.d(TAG, "Received ACTION_TOGGLE_SERVICE_READY broadcast");
-                if (!secListenerRegistered) {
-                    // Register listener to respond when user toggles the floating button
-                    FloatingToggleButtonService.registerListener(isOn -> {
-                        Log.d(TAG, "Floating toggle changed: isOn=" + isOn);
-                        runOnUiThread(() -> {
-                            if (isOn) {
-                                synchronized (lock) {
-                                    startTranscription(projectionResultCode, projectionData);
-                                }
-                            }
-                            else {
-                                synchronized (lock) {
-                                    stopTranscription();
-                                }
-                            }
-                        });
-                    });
-                    secListenerRegistered = true;
+                // Always (re)register: every new service instance starts without a listener.
+                registerToggleListener();
+                if (pendingTurnOn) {
+                    pendingTurnOn = false;
+                    FloatingToggleButtonService.turnOn();
                 }
             }
         }
     };
 
+
+    /** Attaches this activity's on/off handling to the floating switch of the live service. */
+    private void registerToggleListener() {
+        FloatingToggleButtonService.registerListener(isOn -> {
+            Log.d(TAG, "Floating toggle changed: isOn=" + isOn);
+            runOnUiThread(() -> {
+                synchronized (lock) {
+                    if (isOn) startTranscription(projectionResultCode, projectionData);
+                    else stopTranscription();
+                }
+            });
+        });
+    }
 
     /** Floating "✕" asked to quit: stop everything started from here and close the task. */
     private final BroadcastReceiver quitReceiver = new BroadcastReceiver() {
@@ -181,6 +191,8 @@ public class MainActivity extends AppCompatActivity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        // Only a config change after "Tắt" stays off; a restore after process death is a normal open.
+        autoStartGate.onCreate(savedInstanceState != null && savedInstanceState.getBoolean(STATE_KEEP_OFF));
         setContentView(R.layout.activity_main);
         applyDefaultPrefs();
         // Initialize UI components
@@ -201,6 +213,8 @@ public class MainActivity extends AppCompatActivity {
         // Request audio recording permission if not granted
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO)
                 != PackageManager.PERMISSION_GRANTED) {
+            // Granting continues the automatic start (see onRequestPermissionsResult).
+            pendingStartAfterAudioPermission = true;
             ActivityCompat.requestPermissions(
                     this,
                     new String[]{Manifest.permission.RECORD_AUDIO},
@@ -219,6 +233,8 @@ public class MainActivity extends AppCompatActivity {
                 runOnUiThread(() -> {
                     pipeline = bgPipeline;
                     mainButton.setEnabled(true); // Enable button after pipeline is ready
+                    autoStartGate.setPipelineReady();
+                    tryAutoStart();
                 });
             } catch (IOException e) {
                 runOnUiThread(() -> {
@@ -268,6 +284,10 @@ public class MainActivity extends AppCompatActivity {
             mainButton.setEnabled(false); // Disable until action completes
             if (!showSec) {
                 beginSubtitleStartupFlow();
+            } else if (!running) {
+                // Switched off with "Tắt": the floating switch is still there, just turn it on.
+                mainButton.setEnabled(true);
+                FloatingToggleButtonService.turnOn();
             } else {
                 // Stop secondary button & transcription
                 synchronized (lock) {
@@ -278,12 +298,18 @@ public class MainActivity extends AppCompatActivity {
         // Settings button to open SettingsActivity
         ImageButton settingsButton = findViewById(R.id.settingsButton);
         settingsButton.setOnClickListener(v -> {
+            autoStartGate.markChildLaunch();
             Intent intent = new Intent(MainActivity.this, com.example.subtitles.view.screens.SettingsActivity.class);
             startActivity(intent);
         });
 
-        // Ensure runtime AI models exist before pipeline initialization.
-        startModelDownloadFlow();
+        findViewById(R.id.savedButton).setOnClickListener(v -> {
+            autoStartGate.markChildLaunch();
+            startActivity(new Intent(MainActivity.this,
+                    com.example.subtitles.view.screens.TranscriptListActivity.class));
+        });
+
+        if (needsExtraModels()) startModelDownloadFlow(); else autoStartGate.setModelsReady();
 
     }
 
@@ -299,6 +325,7 @@ public class MainActivity extends AppCompatActivity {
      * 4. Show actionable error UI (Retry / Close) on failure.
      */
     private void startModelDownloadFlow() {
+        modelFlowStarted = true;
         showModelDownloadDialog();
 
         AssetUtils.ensureRuntimeModelsDownloaded(this, new AssetUtils.ModelDownloadCallback() {
@@ -310,6 +337,8 @@ public class MainActivity extends AppCompatActivity {
             @Override
             public void onSuccess() {
                 dismissModelDownloadDialog();
+                autoStartGate.setModelsReady();
+                tryAutoStart();
             }
 
             @Override
@@ -395,16 +424,19 @@ public class MainActivity extends AppCompatActivity {
         logUiState("beginSubtitleStartupFlow:entered");
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO)
                 != PackageManager.PERMISSION_GRANTED) {
-            pendingStartAfterAudioPermission = true;
-            Log.d(TAG, "RECORD_AUDIO missing, requesting permission and deferring startup");
-            Toast.makeText(this,
-                    "Please grant audio permission first",
-                    Toast.LENGTH_SHORT).show();
-            ActivityCompat.requestPermissions(
-                    this,
-                    new String[]{Manifest.permission.RECORD_AUDIO},
-                    REQUEST_RECORD_AUDIO
-            );
+            Log.d(TAG, "RECORD_AUDIO missing, deferring startup");
+            if (!pendingStartAfterAudioPermission) {
+                // onCreate already asked once; do not stack a second request.
+                pendingStartAfterAudioPermission = true;
+                Toast.makeText(this,
+                        "Please grant audio permission first",
+                        Toast.LENGTH_SHORT).show();
+                ActivityCompat.requestPermissions(
+                        this,
+                        new String[]{Manifest.permission.RECORD_AUDIO},
+                        REQUEST_RECORD_AUDIO
+                );
+            }
             return;
         }
 
@@ -432,10 +464,11 @@ public class MainActivity extends AppCompatActivity {
     private void startProjectionRequest() {
         Log.d(TAG, "startProjectionRequest()");
         logUiState("startProjectionRequest:entered");
-        Toast.makeText(this, "Please grant overlay permission to start subtitles", Toast.LENGTH_SHORT).show();
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             if (!Settings.canDrawOverlays(this)) {
                 Log.d(TAG, "Overlay permission missing, launching settings screen");
+                Toast.makeText(this, R.string.need_overlay_permission, Toast.LENGTH_LONG).show();
+                autoStartGate.markChildLaunch();
                 Intent intent = new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
                         Uri.parse("package:" + getPackageName()));
                 overlayPermissionLauncher.launch(intent);
@@ -490,6 +523,7 @@ public class MainActivity extends AppCompatActivity {
     private void requestScreenCapturePermission() {
         Log.d(TAG, "requestScreenCapturePermission()");
         Intent captureIntent = projectionManager.createScreenCaptureIntent();
+        autoStartGate.markChildLaunch();
         screenCaptureLauncher.launch(captureIntent);
     }
 
@@ -538,7 +572,8 @@ public class MainActivity extends AppCompatActivity {
                 if (pendingStartAfterAudioPermission) {
                     Log.d(TAG, "Continuing deferred startup after RECORD_AUDIO grant");
                     pendingStartAfterAudioPermission = false;
-                    beginSubtitleStartupFlow();
+                    // Pipeline still loading: the auto-start gate continues once it is ready.
+                    if (pipeline != null) beginSubtitleStartupFlow();
                 } else {
                     logUiState("onRequestPermissionsResult:audioGrantedNoDeferredStart");
                 }
@@ -556,6 +591,9 @@ public class MainActivity extends AppCompatActivity {
     protected void onResume() {
         super.onResume();
         logUiState("onResume:entered");
+        autoStartGate.onResume();
+        // The user may just have picked another language or smart correction in settings.
+        if (!modelFlowStarted && needsExtraModels()) startModelDownloadFlow();
         if(pipeline!=null) {
             pipeline.setParmeters();
         }
@@ -563,16 +601,58 @@ public class MainActivity extends AppCompatActivity {
         if (!Settings.canDrawOverlays(this)) {
             if (showSec) {
                 stopSecoundryButton();
+                Toast.makeText(this, "Overlay permission revoked – transcription stopped", Toast.LENGTH_SHORT).show();
             }
             resetTranscriptionButton();
-            Toast.makeText(this, "Overlay permission revoked – transcription stopped", Toast.LENGTH_SHORT).show();
         }
     }
 
 
     @Override
+    protected void onSaveInstanceState(Bundle out) {
+        super.onSaveInstanceState(out);
+        out.putBoolean(STATE_KEEP_OFF, isChangingConfigurations() && !running);
+    }
+
+    @Override
+    protected void onStart() {
+        super.onStart();
+        autoStartGate.onStart();
+        tryAutoStart();
+    }
+
+    @Override
+    protected void onStop() {
+        autoStartGate.onStop();
+        super.onStop();
+    }
+
+    @Override
     protected void onPause() {
         super.onPause();
+    }
+
+    /**
+     * Vietnamese recognition ships inside the APK. The ~140 MB of extra models (language detection,
+     * Whisper, Vosk) only serve other source languages and smart correction.
+     */
+    private boolean needsExtraModels() {
+        SharedPreferences prefs = getSharedPreferences("subrima_prefs", MODE_PRIVATE);
+        return !"vi".equals(prefs.getString("pref_source_lang", "vi"))
+                || prefs.getBoolean("pref_smart_correction", false);
+    }
+
+    /** Runs the start once when the gate says the app was just opened and everything is ready. */
+    private void tryAutoStart() {
+        if (!autoStartGate.shouldFire()) return;
+        Log.d(TAG, "Auto start on open");
+        if (showSec && running) {
+            SubtitleOverlayService.expand(); // already listening: only make the window full size
+        } else if (showSec) {
+            FloatingToggleButtonService.turnOn();
+        } else {
+            beginSubtitleStartupFlow();
+        }
     }
 
 
@@ -616,6 +696,12 @@ public class MainActivity extends AppCompatActivity {
 
         showSec = true;
         FloatingToggleButtonService.showOverlay();
+        if (FloatingToggleButtonService.isReadyForToggle()) {
+            registerToggleListener();
+            FloatingToggleButtonService.turnOn();
+        } else {
+            pendingTurnOn = true; // turned on when the service announces itself
+        }
         mainButton.setImageResource(R.drawable.turn_off);
         mainButton.setEnabled(true);
         logUiState("startSecoundryButton:after");
@@ -628,6 +714,7 @@ public class MainActivity extends AppCompatActivity {
         Log.d(TAG, "stopSecoundryButton()");
         if(!showSec) return;
         showSec = false;
+        pendingTurnOn = false;
         FloatingToggleButtonService.hideOverlay();
         stopTranscription();
         mainButton.setImageResource(R.drawable.turn_on);
@@ -661,6 +748,7 @@ public class MainActivity extends AppCompatActivity {
 
         try {
             pipeline.start();
+            mainButton.setImageResource(R.drawable.turn_off);
             pipeline.setListener(new MainPipeline.Listener() {
                 @Override
                 public void onLanguageDetected(String lang) {
@@ -699,6 +787,7 @@ public class MainActivity extends AppCompatActivity {
         if(!running) return;
         running = false;
         if (pipeline == null) return;
+        mainButton.setImageResource(R.drawable.turn_on);
         try {
             pipeline.stop();
         } catch (Exception e) {

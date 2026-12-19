@@ -324,6 +324,7 @@ public class WhisperTranscriber {
      * Close resources. Should be called after finalTranscription().
      */
     public synchronized void close() {
+        if (instance == this) instance = null;
         stop(()->{});
         try {
             if(ctx!=null) ctx.close();

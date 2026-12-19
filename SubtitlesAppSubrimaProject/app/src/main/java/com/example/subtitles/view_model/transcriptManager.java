@@ -4,12 +4,15 @@ import static android.content.Context.MODE_PRIVATE;
 
 import android.content.Context;
 import android.content.SharedPreferences;
+import android.os.Handler;
+import android.os.Looper;
 import android.util.Log;
 
 import androidx.annotation.NonNull;
 
 import com.example.subtitles.model.audio.StreamAudioCapturer;
 import com.example.subtitles.model.language.SileroLanguageDetector;
+import com.example.subtitles.model.transcript.TranscriptRecorder;
 import com.example.subtitles.model.transcription.core.TaggedAudioChunk;
 import com.example.subtitles.model.transcription.correction.transcriptSegment;
 import com.example.subtitles.model.transcription.correction.Dictionary;
@@ -189,6 +192,7 @@ public class transcriptManager {
                         histText = dictionary.getCorrection(srcLang, histText);
                     }
                     com.example.subtitles.view.overlay.SubtitleOverlayService.appendHistory(histText);
+                    TranscriptRecorder.getInstance(context).onSentence(histText);
                 }
                 // Only relevant when Whisper-based correction is enabled
                 if (!whisperCorrection) return;
@@ -392,6 +396,7 @@ public class transcriptManager {
             Log.i(TAG, "Already running");
             return false;
         }
+        TranscriptRecorder.getInstance(context).begin();
         setParmeters();
         startEngine(srcLang);
         boolean started = capturer.start();
@@ -413,6 +418,11 @@ public class transcriptManager {
         capturer.stop(false);
         transcriber.stop();
         sherpa.stop();
+        // Finals are still queued on the main looper (main.post); close the session after them.
+        // Skipped if the user already started a new session in the meantime.
+        new Handler(Looper.getMainLooper()).post(() -> {
+            if (!running.get()) TranscriptRecorder.getInstance(context).finish();
+        });
         if (srcLang.isEmpty()) {
             srcLang = "en";
         }
@@ -439,13 +449,17 @@ public class transcriptManager {
         stop();
         StreamAudioCapturer.destroyInstance();
         try {
-            lidDetector.close();
+            if (lidDetector != null) lidDetector.close();
         } catch (Exception e) {
             Log.w(TAG, "Error closing LID", e);
         }
         transcriber.destroy();
         sherpa.destroy();
-        whisperT.close();
+        if (whisperT != null) whisperT.close();
+        // The engines above are shut down for good; reopening the app must build new ones.
+        synchronized (transcriptManager.class) {
+            if (instance == this) instance = null;
+        }
         Log.i(TAG, "Pipeline destroyed");
     }
 

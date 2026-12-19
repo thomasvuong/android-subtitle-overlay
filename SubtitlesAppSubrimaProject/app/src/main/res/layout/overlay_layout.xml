@@ -2,7 +2,7 @@
 <!--
     Subtitle overlay. Two modes, switched in SubtitleOverlayService:
     - COMPACT: header row (drag handle + "Xem lại") and the live line only.
-    - EXPANDED: header row ("Thu nhỏ" + "Xoá"), scrolling history, then the live line.
+    - EXPANDED: header row ("Thu nhỏ" + "Xoá" + "Lưu", which opens the name row), scrolling history, then the live line.
     Only the header row is draggable (compact mode); buttons and the ScrollView get their own touches.
 -->
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
@@ -57,6 +57,20 @@
                 android:text="@string/overlay_clear" />
 
             <Button
+                android:id="@+id/overlay_btn_save"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="8dp"
+                android:minHeight="48dp"
+                android:minWidth="48dp"
+                android:textSize="18sp"
+                android:textAllCaps="false"
+                android:textColor="#FFFFFF"
+                android:backgroundTint="#333333"
+                android:visibility="gone"
+                android:text="@string/overlay_save" />
+
+            <Button
                 android:id="@+id/overlay_btn_off"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
@@ -68,6 +82,57 @@
                 android:textColor="#FFFFFF"
                 android:backgroundTint="#B71C1C"
                 android:text="@string/overlay_off" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:id="@+id/overlay_name_row"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal"
+            android:gravity="center_vertical"
+            android:paddingTop="8dp"
+            android:visibility="gone">
+
+            <EditText
+                android:id="@+id/overlay_name_input"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:minHeight="48dp"
+                android:singleLine="true"
+                android:maxLength="80"
+                android:inputType="text"
+                android:imeOptions="actionDone"
+                android:textSize="22sp"
+                android:textColor="#FFFFFF"
+                android:textColorHint="#9E9E9E"
+                android:hint="@string/overlay_name_hint" />
+
+            <Button
+                android:id="@+id/overlay_name_ok"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="8dp"
+                android:minHeight="48dp"
+                android:minWidth="48dp"
+                android:textSize="18sp"
+                android:textAllCaps="false"
+                android:textColor="#FFFFFF"
+                android:backgroundTint="#2E7D32"
+                android:text="@string/overlay_name_ok" />
+
+            <Button
+                android:id="@+id/overlay_name_cancel"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="8dp"
+                android:minHeight="48dp"
+                android:minWidth="48dp"
+                android:textSize="18sp"
+                android:textAllCaps="false"
+                android:textColor="#FFFFFF"
+                android:backgroundTint="#333333"
+                android:text="@string/overlay_name_cancel" />
         </LinearLayout>
 
         <ScrollView

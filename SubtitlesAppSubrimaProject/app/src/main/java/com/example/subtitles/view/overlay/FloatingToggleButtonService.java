@@ -72,6 +72,9 @@ public class FloatingToggleButtonService extends Service {
     private static final int DRAG_SLOP_DP = 10;
     private int screenWidth;
     private SwitchCompat toggleSwitch;
+    private boolean overlayWanted;
+    // Screens in front that the button would cover; a count because the next one starts before the last stops
+    private static int suspendCount = 0;
 
     /**
      * Registers a listener to be notified when the toggle button is changed.
@@ -118,6 +121,44 @@ public class FloatingToggleButtonService extends Service {
         });
     }
 
+    /** Main thread. Hides the button while a reading screen is in front (call from its onStart). */
+    public static void suspend() {
+        suspendCount++;
+        if (instance != null) instance.setOverlayVisible(instance.overlayWanted);
+    }
+
+    /** Main thread. Undoes one {@link #suspend()} (call from onStop). */
+    public static void resume() {
+        suspendCount = Math.max(0, suspendCount - 1);
+        if (instance != null) instance.setOverlayVisible(instance.overlayWanted);
+    }
+
+    /** True when the service is alive and MainActivity's toggle listener is attached to it. */
+    public static boolean isReadyForToggle() {
+        FloatingToggleButtonService svc = instance;
+        return svc != null && svc.toggleListener != null;
+    }
+
+    /**
+     * Turns the subtitles on exactly like the user flipping the floating switch on (starts
+     * transcription through the listener and shows the subtitle overlay). Mirrors turnOff().
+     * Call only when {@link #isReadyForToggle()} is true.
+     */
+    public static void turnOn() {
+        final FloatingToggleButtonService svc = instance;
+        if (svc == null) return;
+        svc.handler.post(() -> {
+            if (!svc.toggleSwitch.isChecked()) {
+                svc.toggleSwitch.setChecked(true); // runs the normal listener path
+            } else {
+                // Switch was left on (e.g. app stopped from the main button): re-run the same steps.
+                svc.subtitlesOn = true;
+                if (svc.toggleListener != null) svc.toggleListener.onToggle(true);
+                SubtitleOverlayService.showOverlay();
+            }
+        });
+    }
+
     /**
      * Quits the whole app: stops transcription (via the toggle listener), hides and stops the
      * subtitle overlay and audio capture services, asks MainActivity to finish, then stops itself.
@@ -138,7 +179,9 @@ public class FloatingToggleButtonService extends Service {
      *
      * @param visible true to show overlay, false to hide
      */
-    private void setOverlayVisible(boolean visible) {
+    private void setOverlayVisible(boolean wanted) {
+        overlayWanted = wanted;
+        boolean visible = wanted && suspendCount == 0;
         try {
             if (visible && floatingButton.getParent() == null) {
                 windowManager.addView(floatingButton, params);

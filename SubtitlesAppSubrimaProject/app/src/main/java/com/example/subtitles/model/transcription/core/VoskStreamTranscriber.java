@@ -617,6 +617,9 @@ public class VoskStreamTranscriber {
             speakerChange.close();
         }
         switchExecutor.shutdownNow();
+        synchronized (VoskStreamTranscriber.class) {
+            if (instance == this) instance = null;
+        }
     }
 
     /**

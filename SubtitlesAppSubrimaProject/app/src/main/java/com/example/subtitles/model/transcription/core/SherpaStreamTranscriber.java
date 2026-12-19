@@ -59,6 +59,8 @@ public class SherpaStreamTranscriber {
     private String previousText = "";
     private String lastSent = "";
     private volatile boolean segmentOpen;
+    // Latest interim text of the open segment; emitted as a final if the user stops mid-sentence.
+    private volatile String openPartial = "";
 
     private SherpaStreamTranscriber(Context context) {
         this.context = context.getApplicationContext();
@@ -255,6 +257,7 @@ public class SherpaStreamTranscriber {
                 lastDecodeSize = 0;
                 segStartMs = t;
                 segEndMs = t;
+                openPartial = "";
             } else {
                 preRoll.add(w, 0, w.length);
                 preRoll.keepLast(PREROLL_SAMPLES);
@@ -285,6 +288,7 @@ public class SherpaStreamTranscriber {
             lastDecodeSize = segment.size;
             String text = decode(segment.toArray());
             if (!text.isEmpty()) {
+                openPartial = text;
                 notifyUi(join(previousText, text));
             }
         }
@@ -296,6 +300,7 @@ public class SherpaStreamTranscriber {
         boolean full = segment.size >= MAX_SEGMENT_SAMPLES;
         int cut = full ? quietestCut() : segment.size;
         String text = decode(Arrays.copyOf(segment.data, cut));
+        openPartial = "";
         if (!text.isEmpty()) {
             main.post(() -> {
                 VoskStreamTranscriber.Listener l = listener;
@@ -396,6 +401,16 @@ public class SherpaStreamTranscriber {
             }
             worker = null;
         }
+        final String leftover = openPartial;
+        if (inSegment && !leftover.isEmpty()) {
+            final long start = segStartMs;
+            final long end = segEndMs;
+            main.post(() -> {
+                VoskStreamTranscriber.Listener l = listener;
+                if (l != null) l.onFinalResult(new transcriptSegment(start, end, leftover));
+            });
+        }
+        openPartial = "";
         queue.clear();
         releaseModels();
         pending.clear();
@@ -412,6 +427,9 @@ public class SherpaStreamTranscriber {
     public void destroy() {
         stop();
         loader.shutdownNow();
+        synchronized (SherpaStreamTranscriber.class) {
+            if (instance == this) instance = null;
+        }
     }
 
     public boolean inTheMiddle() {

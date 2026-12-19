@@ -18,6 +18,12 @@ import android.view.LayoutInflater;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.WindowManager;
+import android.view.inputmethod.EditorInfo;
+import android.view.inputmethod.InputMethodManager;
+import android.widget.EditText;
+import android.widget.Toast;
+import java.io.IOException;
+import com.example.subtitles.model.transcript.TranscriptRecorder;
 import android.graphics.Typeface;
 import android.text.SpannableStringBuilder;
 import android.text.Spanned;
@@ -65,6 +71,12 @@ public class SubtitleOverlayService extends Service {
     private Button btnToggle;
     private Button btnClear;
     private Button btnOff;
+    private Button btnSave;
+    private View nameRow;
+    private EditText nameInput;
+    private boolean nameRowOpen = false;
+    private int originalFlags;
+    private int originalSoftInputMode;
     private static final int HISTORY_COLOR = 0xFFE0E0E0;
     private static final int LIVE_COLOR = 0xFF64B5F6;
     private ScrollView historyScroll;
@@ -224,12 +236,14 @@ public class SubtitleOverlayService extends Service {
                     basePaddingPx, basePaddingPx);
             historyScroll.setVisibility(View.VISIBLE);
             btnClear.setVisibility(View.VISIBLE);
+            btnSave.setVisibility(View.VISIBLE);
             btnToggle.setText(R.string.overlay_collapse);
             overlayText.setTypeface(Typeface.DEFAULT_BOLD);
             overlayText.setMaxLines(Integer.MAX_VALUE);
             refreshHistory();
             historyScroll.post(() -> historyScroll.fullScroll(View.FOCUS_DOWN));
         } else {
+            closeNameRow();
             expanded = false;
             params.height = WindowManager.LayoutParams.WRAP_CONTENT;
             boolean landscape = getResources().getConfiguration().orientation
@@ -239,12 +253,76 @@ public class SubtitleOverlayService extends Service {
             overlayRoot.setPadding(basePaddingPx, basePaddingPx, basePaddingPx, basePaddingPx);
             historyScroll.setVisibility(View.GONE);
             btnClear.setVisibility(View.GONE);
+            btnSave.setVisibility(View.GONE);
             btnToggle.setText(R.string.overlay_expand);
             overlayText.setTypeface(Typeface.DEFAULT);
             overlayText.setMaxLines(4);
         }
         renderLive();
         pushLayout();
+    }
+
+    /** Makes an already visible overlay full size (no-op when hidden or already expanded). */
+    public static void expand() {
+        final SubtitleOverlayService svc = instance;
+        if (svc == null) return;
+        svc.handler.post(() -> {
+            if (svc.overlayVisible && !svc.expanded) svc.setExpanded(true);
+        });
+    }
+
+    /**
+     * Opens the name row. The overlay window is normally not focusable (so touches pass through to
+     * the app below), which would keep the keyboard from opening; it is made focusable only while
+     * the row is open.
+     */
+    private void openNameRow() {
+        if (nameRowOpen || !expanded) return;
+        nameRowOpen = true;
+        originalFlags = params.flags;
+        originalSoftInputMode = params.softInputMode;
+        params.flags = (params.flags & ~WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE)
+                | WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL;
+        params.softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING;
+        nameInput.setText(TranscriptRecorder.getInstance(this).currentName());
+        nameInput.setSelection(nameInput.getText().length());
+        nameRow.setVisibility(View.VISIBLE);
+        pushLayout();
+        nameInput.requestFocus();
+        handler.postDelayed(() -> {
+            if (!nameRowOpen) return;
+            InputMethodManager imm = getSystemService(InputMethodManager.class);
+            if (imm != null) imm.showSoftInput(nameInput, InputMethodManager.SHOW_IMPLICIT);
+        }, 150);
+    }
+
+    /** Hides the keyboard and name row and restores the original, non-focusable window flags. */
+    private void closeNameRow() {
+        if (!nameRowOpen) return;
+        nameRowOpen = false;
+        InputMethodManager imm = getSystemService(InputMethodManager.class);
+        if (imm != null) imm.hideSoftInputFromWindow(nameInput.getWindowToken(), 0);
+        nameInput.clearFocus();
+        nameRow.setVisibility(View.GONE);
+        params.flags = originalFlags;
+        params.softInputMode = originalSoftInputMode;
+        pushLayout();
+    }
+
+    private void commitName() {
+        String name = nameInput.getText().toString();
+        try {
+            TranscriptRecorder.getInstance(this).setName(name);
+        } catch (IOException e) {
+            Log.e(TAG, "Could not save name", e);
+            Toast.makeText(this, getString(R.string.overlay_save_failed, e.getMessage()),
+                    Toast.LENGTH_LONG).show();
+            return;
+        }
+        String clean = com.example.subtitles.model.transcript.TranscriptStore.sanitizeName(name);
+        Toast.makeText(this, clean.isEmpty() ? getString(R.string.overlay_saved_by_date)
+                : getString(R.string.overlay_saved_named, clean), Toast.LENGTH_SHORT).show();
+        closeNameRow();
     }
 
     /**
@@ -364,10 +442,28 @@ public class SubtitleOverlayService extends Service {
         btnToggle = overlayView.findViewById(R.id.overlay_btn_toggle);
         btnClear = overlayView.findViewById(R.id.overlay_btn_clear);
         btnOff = overlayView.findViewById(R.id.overlay_btn_off);
+        btnSave = overlayView.findViewById(R.id.overlay_btn_save);
+        nameRow = overlayView.findViewById(R.id.overlay_name_row);
+        nameInput = overlayView.findViewById(R.id.overlay_name_input);
         historyScroll = overlayView.findViewById(R.id.overlay_history_scroll);
         historyText = overlayView.findViewById(R.id.overlay_history);
         basePaddingPx = overlayRoot.getPaddingLeft();
-        btnOff.setOnClickListener(v -> FloatingToggleButtonService.turnOff());
+        btnOff.setOnClickListener(v -> {
+            closeNameRow();
+            FloatingToggleButtonService.turnOff();
+        });
+        btnSave.setOnClickListener(v -> {
+            if (nameRowOpen) closeNameRow(); else openNameRow();
+        });
+        overlayView.findViewById(R.id.overlay_name_ok).setOnClickListener(v -> commitName());
+        overlayView.findViewById(R.id.overlay_name_cancel).setOnClickListener(v -> closeNameRow());
+        nameInput.setOnEditorActionListener((v, actionId, event) -> {
+            if (actionId == EditorInfo.IME_ACTION_DONE) {
+                commitName();
+                return true;
+            }
+            return false;
+        });
         btnToggle.setOnClickListener(v -> setExpanded(!expanded));
         btnClear.setOnClickListener(v -> {
             history.clear();
@@ -451,6 +547,7 @@ public class SubtitleOverlayService extends Service {
     @Override
     public void onDestroy() {
         super.onDestroy();
+        closeNameRow();
         handler.removeCallbacksAndMessages(null);
         if (overlayVisible && overlayView.getParent() != null) {
             try {

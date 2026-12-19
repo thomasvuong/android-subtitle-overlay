@@ -77,7 +77,8 @@
         -->
         <activity
             android:name=".MainActivity"
-            android:exported="true">
+            android:exported="true"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
@@ -92,6 +93,14 @@
             - Internal activity, no launcher intent filter.
         -->
         <activity android:name=".view.screens.SettingsActivity" />
+
+        <!-- Saved subtitle sessions: list and detail (internal only). -->
+        <activity
+            android:name=".view.screens.TranscriptListActivity"
+            android:exported="false" />
+        <activity
+            android:name=".view.screens.TranscriptDetailActivity"
+            android:exported="false" />
 
         <!--
             *******************************************************************
