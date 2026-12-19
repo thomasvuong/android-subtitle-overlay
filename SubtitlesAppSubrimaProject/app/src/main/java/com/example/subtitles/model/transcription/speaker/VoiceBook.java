@@ -3,13 +3,10 @@ package com.example.subtitles.model.transcription.speaker;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
-import java.nio.ByteBuffer;
-import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
-import java.util.Base64;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
@@ -26,7 +23,8 @@ public final class VoiceBook {
     private static final int MAX_PEOPLE = 30;
     /** One very long conversation must not outweigh the others. */
     private static final float MAX_SAMPLE_WEIGHT = 30f;
-    private static final String HEADER_PREFIX = "voices-v1";
+    /** v2: the average voice taken off changed, so older voices cannot be compared any more. */
+    private static final String HEADER_PREFIX = "voices-v2";
 
     private final File file;
     private final int dim;
@@ -206,8 +204,8 @@ public final class VoiceBook {
             String[] parts = lines.get(i).split("\\t", 3);
             if (parts.length != 3) continue; // malformed
             try {
-                float[] v = decode(parts[2]);
-                if (VoiceMean.normalise(v) != null) addSample(list, parts[0], parts[1], v);
+                float[] v = VoiceCodec.decode(parts[2], dim);
+                if (v != null) addSample(list, parts[0], parts[1], v);
             } catch (IllegalArgumentException e) {
                 // One damaged line must not cost the other voices
             }
@@ -229,7 +227,7 @@ public final class VoiceBook {
         for (Person p : state) {
             for (Sample s : p.samples) {
                 sb.append(p.name).append('\t').append(s.session).append('\t')
-                        .append(encode(s.sum)).append('\n');
+                        .append(VoiceCodec.encode(s.sum)).append('\n');
             }
         }
         File parent = file.getAbsoluteFile().getParentFile();
@@ -245,21 +243,6 @@ public final class VoiceBook {
     }
 
     // --- helpers ---
-
-    private float[] decode(String b64) {
-        byte[] raw = Base64.getDecoder().decode(b64);
-        if (raw.length != dim * 4) return null;
-        float[] v = new float[dim];
-        ByteBuffer bb = ByteBuffer.wrap(raw).order(ByteOrder.LITTLE_ENDIAN);
-        for (int i = 0; i < dim; i++) v[i] = bb.getFloat();
-        return v;
-    }
-
-    private String encode(float[] v) {
-        ByteBuffer bb = ByteBuffer.allocate(dim * 4).order(ByteOrder.LITTLE_ENDIAN);
-        for (float x : v) bb.putFloat(x);
-        return Base64.getEncoder().withoutPadding().encodeToString(bb.array());
-    }
 
     private static String clean(String s) {
         if (s == null) return "";

@@ -326,4 +326,87 @@ public class TranscriptStoreTest {
                 java.util.Arrays.asList("B", "c", "d"));
         assertEquals("2\tB\t2\n3\tc\t1\n4\td\t3\n", raw(id));
     }
+
+    private static List<Long> keys(List<TranscriptStore.Line> lines) {
+        List<Long> out = new java.util.ArrayList<>();
+        for (TranscriptStore.Line l : lines) out.add(l.millis);
+        return out;
+    }
+
+    @Test
+    public void everyLineGetsItsOwnTime() throws Exception {
+        String id = store.create(at(2026, 12, 19, 8, 0, 0));
+        assertEquals(50L, store.append(id, 50L, "a", 1));
+        assertEquals(51L, store.append(id, 50L, "b", 2));
+        assertEquals(52L, store.append(id, 40L, "c", 2)); // the clock was set back
+        store = new TranscriptStore(dir, ZONE); // the file itself is asked, not only memory
+        assertEquals(53L, store.append(id, 50L, "d"));
+        assertEquals(java.util.Arrays.asList(50L, 51L, 52L, 53L), keys(store.read(id)));
+        store.delete(id);
+        assertEquals(7L, store.append(store.create(at(2026, 12, 19, 8, 0, 0)), 7L, "x"));
+    }
+
+    @Test
+    public void equalTimesOfOlderVersionsAreToldApart() throws Exception {
+        String id = store.create(at(2026, 12, 19, 8, 0, 0));
+        Files.write(new File(dir, id + ".txt").toPath(),
+                "5\ta\n5\tb\n6\tc\n".getBytes(StandardCharsets.UTF_8));
+        assertEquals(java.util.Arrays.asList(5L, 6L, 7L), keys(store.read(id)));
+        store.pinSpeaker(id, 6L, 3);
+        assertEquals("5\ta\n6\tb\t3!\n7\tc\n", raw(id));
+    }
+
+    @Test
+    public void speakersChangeExceptWhereTheUserSaidWho() throws Exception {
+        String id = store.create(at(2026, 12, 19, 8, 0, 0));
+        store.append(id, 1L, "a", 1);
+        store.append(id, 2L, "b", 1);
+        store.append(id, 3L, "c", 0);
+        store.pinSpeaker(id, 2L, 4);
+        java.util.Map<Long, Integer> wanted = new java.util.TreeMap<>();
+        for (long k = 1; k <= 4; k++) wanted.put(k, 2); // line 4 does not exist
+        assertEquals("{1=2, 3=2}", store.setSpeakers(id, wanted).toString());
+        assertEquals("1\ta\t2\n2\tb\t4!\n3\tc\t2\n", raw(id));
+        assertTrue(store.setSpeakers(id, wanted).isEmpty()); // nothing left to change
+        TranscriptStore.Line pinned = store.read(id).get(1);
+        assertTrue(pinned.pinned && !store.read(id).get(0).pinned);
+        assertEquals("b", pinned.text);
+        store.pinSpeaker(id, 2L, 1); // the user may change their mind
+        assertEquals(1, store.read(id).get(1).speaker);
+        assertFalse(new File(dir, id + ".tmp").exists());
+        try {
+            store.pinSpeaker(id, 99L, 1);
+            fail();
+        } catch (java.io.IOException expected) {
+            assertEquals(3, store.read(id).size());
+        }
+    }
+
+    @Test
+    public void editingKeepsPinsAndKeysAndNewLinesGetFreeOnes() throws Exception {
+        String id = store.create(at(2026, 12, 19, 8, 0, 0));
+        store.append(id, 1L, "a", 1);
+        store.append(id, 2L, "b", 2);
+        store.append(id, 3L, "c", 1);
+        store.pinSpeaker(id, 2L, 3);
+        // x put before a; b reworded
+        List<Long> keys = store.replaceTail(id, java.util.Arrays.asList("a", "b"), 1,
+                java.util.Arrays.asList("x", "a", "b"));
+        assertEquals(java.util.Arrays.asList(4L, 1L, 2L), keys);
+        assertEquals("4\tx\t1\n1\ta\t1\n2\tb\t3!\n3\tc\t1\n", raw(id));
+        store.replaceTail(id, java.util.Arrays.asList("b", "c"), 0,
+                java.util.Arrays.asList("B", "c"));
+        assertEquals("4\tx\t1\n1\ta\t1\n2\tB\t3!\n3\tc\t1\n", raw(id));
+        assertEquals(5L, store.append(id, 3L, "d"));
+    }
+
+    @Test
+    public void editWorksWhenSpeakersChangedMeanwhile() throws Exception {
+        String id = store.create(at(2026, 12, 19, 8, 0, 0));
+        store.append(id, 1L, "a", 1);
+        store.append(id, 2L, "b", 1);
+        store.setSpeakers(id, java.util.Collections.singletonMap(2L, 2));
+        store.replaceTail(id, java.util.Arrays.asList("a", "b"), 0, java.util.Arrays.asList("A", "b"));
+        assertEquals("1\tA\t1\n2\tb\t2\n", raw(id));
+    }
 }

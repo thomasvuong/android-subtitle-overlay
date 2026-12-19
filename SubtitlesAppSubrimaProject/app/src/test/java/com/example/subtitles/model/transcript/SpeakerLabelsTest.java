@@ -28,9 +28,10 @@ public class SpeakerLabelsTest {
         return out;
     }
 
+    /** Labels in shared text. */
     private static List<String> shown(Map<Integer, String> names, Integer... speakers) {
         List<String> out = new ArrayList<>();
-        for (SpeakerLabels.Label l : SpeakerLabels.forLines(Arrays.asList(speakers), names)) {
+        for (SpeakerLabels.Label l : SpeakerLabels.whereChanged(Arrays.asList(speakers), names)) {
             out.add(l == null ? "-" : l.name);
         }
         return out;
@@ -95,6 +96,16 @@ public class SpeakerLabelsTest {
         assertEquals("Người 2", people.get(1).label.name);
         assertEquals(3, people.get(1).sentences);
         assertTrue(SpeakerLabels.people(Arrays.asList(0, 0), NONE).isEmpty());
+    }
+
+    @Test
+    public void everySavedLineIsLabelledAlsoForOnePerson() {
+        List<String> out = new ArrayList<>();
+        for (SpeakerLabels.Label l : SpeakerLabels.forLines(Arrays.asList(line(1, "a", 1),
+                line(2, "b", 1), line(3, "c", 0), line(4, "d", 2)), names(2, "An"), "Chưa rõ ai")) {
+            out.add(l.line / 60_000 + ":" + l.speaker + ":" + l.name);
+        }
+        assertEquals(Arrays.asList("1:1:Người 1", "2:1:Người 1", "3:0:Chưa rõ ai", "4:2:An"), out);
     }
 
     private static final ZoneId UTC = ZoneId.of("UTC");

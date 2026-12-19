@@ -158,4 +158,16 @@ public class VoiceBookTest {
         vb.rename("A", "C");
         assertEquals(java.util.Arrays.asList("C", "B"), vb.names());
     }
+
+    @Test public void voices_of_the_older_kind_are_ignored_and_replaced() throws Exception {
+        new VoiceBook(file, 2).remember("A", "s1", new float[]{1f, 0f});
+        List<String> lines = Files.readAllLines(file.toPath(), StandardCharsets.UTF_8);
+        assertEquals("voices-v2\t2", lines.get(0));
+        lines.set(0, "voices-v1\t2");
+        Files.write(file.toPath(), lines, StandardCharsets.UTF_8);
+        VoiceBook vb = new VoiceBook(file, 2);
+        assertTrue(vb.names().isEmpty());
+        vb.remember("B", "s2", new float[]{0f, 1f});
+        assertEquals(java.util.Arrays.asList("B"), new VoiceBook(file, 2).names());
+    }
 }

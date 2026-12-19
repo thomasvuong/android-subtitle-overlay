@@ -166,24 +166,23 @@ public class SubtitleOverlayService extends Service {
     }
     /**
      * Appends a finalized sentence to the on-screen history (no-op when service is not running).
+     * Earlier lines whose speaker changed meanwhile follow with it, see {@link #syncSession}.
+     *
+     * @param speaker number within the running session, 0 when unknown
+     * @param key     line in the saved file, as given by {@link TranscriptRecorder#onSentence}
      */
-    public static void appendHistory(String sentence) {
-        appendHistory(sentence, 0);
-    }
-
-    /** @param speaker number within the running session, 0 when unknown */
-    public static void appendHistory(String sentence, int speaker) {
+    public static void appendHistory(String sentence, int speaker, long key) {
         if (sentence == null || sentence.trim().isEmpty()) return;
         final SubtitleOverlayService svc = instance;
         if (svc == null) return;
         // Run in step with the saved file when already on the main thread: editing relies on it
-        if (Looper.myLooper() == Looper.getMainLooper()) svc.addHistory(sentence, speaker);
-        else svc.handler.post(() -> svc.addHistory(sentence, speaker));
+        if (Looper.myLooper() == Looper.getMainLooper()) svc.addHistory(sentence, speaker, key);
+        else svc.handler.post(() -> svc.addHistory(sentence, speaker, key));
     }
 
-    private void addHistory(String sentence, int speaker) {
+    private void addHistory(String sentence, int speaker, long key) {
         syncSession();
-        history.append(sentence, speaker);
+        history.append(sentence, speaker, key);
         if (editing) {
             addedWhileEditing++;
             if (editId == null) editId = TranscriptRecorder.getInstance(this).currentId();
@@ -258,7 +257,7 @@ public class SubtitleOverlayService extends Service {
             return;
         }
         StringBuilder sb = new StringBuilder();
-        for (SubtitleHistory.Row row : history.rows()) {
+        for (SubtitleHistory.Row row : history.rowsToCopy()) {
             if (sb.length() > 0) sb.append("\n\n");
             if (row.label != null) sb.append(row.label.name).append(":\n");
             sb.append(row.text);
@@ -487,6 +486,7 @@ public class SubtitleOverlayService extends Service {
             if (namedSpeakers != null) closeNameRow(); // those numbers mean other people now
         }
         history.setSpeakerNames(recorder.speakerNames());
+        history.setSpeakers(recorder.changedSpeakers());
     }
 
     /** Closing the window must not lose a name that was typed but not confirmed. */
@@ -526,12 +526,13 @@ public class SubtitleOverlayService extends Service {
         if (!editing) return true;
         java.util.List<String> edited = editor.lines();
         if (edited.equals(editOriginal)) return true;
+        java.util.List<Long> keys;
         try {
             TranscriptRecorder recorder = TranscriptRecorder.getInstance(this);
             if (editId != null) {
-                recorder.store().replaceTail(editId, editOriginal, addedWhileEditing, edited);
+                keys = recorder.store().replaceTail(editId, editOriginal, addedWhileEditing, edited);
             } else {
-                recorder.addTyped(edited);
+                keys = recorder.addTyped(edited);
             }
         } catch (IOException e) {
             Log.e(TAG, "Could not save edit", e);
@@ -539,7 +540,7 @@ public class SubtitleOverlayService extends Service {
                     Toast.LENGTH_LONG).show();
             return false;
         }
-        history.replaceSession(edited, addedWhileEditing);
+        history.replaceSession(edited, addedWhileEditing, keys);
         Log.d(TAG, "edit saved: " + editOriginal.size() + " -> " + edited.size()
                 + " lines, added meanwhile " + addedWhileEditing);
         Toast.makeText(this, R.string.overlay_edit_saved, Toast.LENGTH_SHORT).show();

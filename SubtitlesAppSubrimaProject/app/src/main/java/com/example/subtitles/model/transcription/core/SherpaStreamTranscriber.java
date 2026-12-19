@@ -7,12 +7,14 @@ import android.os.Looper;
 import android.util.Log;
 import com.example.subtitles.model.transcription.correction.transcriptSegment;
 import com.example.subtitles.model.transcription.speaker.SpeakerIdentifier;
-import com.example.subtitles.model.transcription.speaker.SpeakerTracker;
+import com.example.subtitles.model.transcription.speaker.TurnSplitter;
 import com.example.subtitles.model.transcription.speaker.VoiceMemory;
+import com.example.subtitles.model.transcription.speaker.VoiceSession;
 import com.k2fsa.sherpa.onnx.FeatureConfig;
 import com.k2fsa.sherpa.onnx.OfflineModelConfig;
 import com.k2fsa.sherpa.onnx.OfflineRecognizer;
 import com.k2fsa.sherpa.onnx.OfflineRecognizerConfig;
+import com.k2fsa.sherpa.onnx.OfflineRecognizerResult;
 import com.k2fsa.sherpa.onnx.OfflineStream;
 import com.k2fsa.sherpa.onnx.OfflineTransducerModelConfig;
 import com.k2fsa.sherpa.onnx.SileroVadModelConfig;
@@ -20,6 +22,7 @@ import com.k2fsa.sherpa.onnx.Vad;
 import com.k2fsa.sherpa.onnx.VadModelConfig;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.ExecutorService;
@@ -52,7 +55,7 @@ public class SherpaStreamTranscriber {
     private Vad vad;
     private volatile SpeakerIdentifier speakers;
     // Survives an engine restart within a session, so numbers keep meaning the same people
-    private volatile SpeakerTracker speakerTracker = new SpeakerTracker();
+    private volatile VoiceSession voices = new VoiceSession();
 
     private final FloatBuffer pending = new FloatBuffer();
     private final FloatBuffer preRoll = new FloatBuffer();
@@ -86,7 +89,7 @@ public class SherpaStreamTranscriber {
 
     /** A new subtitle session: speaker numbers start again. Call before the engine starts. */
     public void resetSpeakers() {
-        speakerTracker = VoiceMemory.getInstance(context).newTracker(); // a new object: a late old worker cannot touch it
+        voices = VoiceMemory.getInstance(context).newSession(); // a new object: a late old worker cannot touch it
     }
 
     public void switchLanguageAsync(String lang) {
@@ -166,7 +169,7 @@ public class SherpaStreamTranscriber {
 
         vad = new Vad(context.getAssets(), vadCfg);
         speakers = new SpeakerIdentifier(context.getAssets(), ASSET_DIR + "/speaker.onnx",
-                ASSET_DIR + "/speaker_mean.txt", SAMPLE_RATE, speakerTracker, TAG);
+                ASSET_DIR + "/speaker_mean.txt", SAMPLE_RATE, voices, TAG);
     }
 
     private void releaseModels() {
@@ -252,6 +255,8 @@ public class SherpaStreamTranscriber {
         }
         boolean pause = segment.add(w);
         segEndMs = t;
+        SpeakerIdentifier ids = speakers;
+        if (ids != null) ids.listen(segment.size(), segment.lead(segment.size()), segment::range);
         if (!speech) {
             finishSegment(segment.size(), false);
         } else if (pause) {
@@ -271,7 +276,7 @@ public class SherpaStreamTranscriber {
         }
         if (segment.size() >= MIN_DECODE_SAMPLES && segment.size() - lastDecodeSize >= DECODE_INTERVAL_SAMPLES) {
             lastDecodeSize = segment.size();
-            String text = withoutGhost(decode(segment.first(segment.size())), segment.size());
+            String text = withoutGhost(decode(segment.first(segment.size())).text, segment.size());
             if (!text.isEmpty()) {
                 openPartial = text;
                 notifyUi(join(previousText, text));
@@ -284,24 +289,21 @@ public class SherpaStreamTranscriber {
      * detector still hears speech), the rest is kept as the start of the next sentence.
      */
     private void finishSegment(int cut, boolean goesOn) {
-        final long start = segStartMs;
+        long start = segStartMs;
         // Equals segEndMs unless audio is left over, which then belongs to the next sentence
-        final long end = Math.max(start, segEndMs - (segment.size() - cut) * 1000L / SAMPLE_RATE);
+        long end = Math.max(start, segEndMs - (segment.size() - cut) * 1000L / SAMPLE_RATE);
         float[] audio = segment.first(cut);
-        // Started before the decode so both run side by side and the caption hardly waits
+        // Before the decode, so the last piece is computed next to it and the caption hardly waits
         SpeakerIdentifier ids = speakers;
         SpeakerIdentifier.Job job = ids == null ? null
-                : ids.start(audio, cut, segment.lead(cut), segment.tail(cut));
-        String text = withoutGhost(decode(audio), cut);
+                : ids.end(audio, cut, segment.lead(cut), segment.tail(cut));
+        Decoded decoded = decode(audio);
+        String text = withoutGhost(decoded.text, cut);
         openPartial = "";
         if (text.isEmpty() && job != null) ids.discard(job);
         if (!text.isEmpty()) {
             ghosts.onSent(segment.peak(cut));
-            final int speaker = job == null ? 0 : ids.finish(job);
-            main.post(() -> {
-                VoskStreamTranscriber.Listener l = listener;
-                if (l != null) l.onFinalResult(new transcriptSegment(start, end, text, speaker));
-            });
+            sendTurns(decoded, ids, job, start, end, cut);
             previousText = lastWords(join(previousText, text), MAX_PREVIOUS_WORDS);
             notifyUi(previousText);
         }
@@ -321,6 +323,34 @@ public class SherpaStreamTranscriber {
         lastDecodeSize = 0;
     }
 
+    /** One final result per person who spoke in the sentence. */
+    private void sendTurns(Decoded d, SpeakerIdentifier ids, SpeakerIdentifier.Job job,
+                           long start, long end, int cut) {
+        List<transcriptSegment> out = new ArrayList<>();
+        if (job == null) {
+            out.add(new transcriptSegment(start, end, d.text));
+        } else {
+            VoiceSession.Result who = ids.finish(job);
+            List<TurnSplitter.Part> parts =
+                    TurnSplitter.split(d.text, d.tokens, d.timestamps, who.turns);
+            long from = start;
+            for (int i = 0; i < parts.size(); i++) {
+                TurnSplitter.Part p = parts.get(i);
+                if (p.turnIds.size() > 1) ids.join(p.turnIds, p.speaker);
+                long to = i + 1 == parts.size() ? end : Math.max(from, Math.min(end,
+                        end - cut * 1000L / SAMPLE_RATE + (long) (parts.get(i + 1).startSec * 1000)));
+                out.add(new transcriptSegment(from, to, p.text, p.speaker, p.turnIds.get(0),
+                        i == 0 ? who.relabels : Collections.emptyMap()));
+                from = to;
+            }
+        }
+        main.post(() -> {
+            VoskStreamTranscriber.Listener l = listener;
+            if (l == null) return;
+            for (transcriptSegment turn : out) l.onFinalResult(turn);
+        });
+    }
+
     /** Empty instead of a word invented from the pause after a cut. */
     private String withoutGhost(String text, int cut) {
         if (!ghosts.isGhost(text, segment.isContinued(), segment.peak(cut))) return text;
@@ -328,13 +358,27 @@ public class SherpaStreamTranscriber {
         return "";
     }
 
-    private String decode(float[] samples) {
+    /** A recognised sentence; the tokens are the pieces of its words with their start in seconds. */
+    private static final class Decoded {
+        final String text;
+        final String[] tokens;
+        final float[] timestamps;
+
+        Decoded(String text, String[] tokens, float[] timestamps) {
+            this.text = text;
+            this.tokens = tokens;
+            this.timestamps = timestamps;
+        }
+    }
+
+    private Decoded decode(float[] samples) {
         long t0 = System.nanoTime();
         OfflineStream stream = recognizer.createStream();
         try {
             stream.acceptWaveform(samples, SAMPLE_RATE);
             recognizer.decode(stream);
-            return normalize(recognizer.getResult(stream).getText());
+            OfflineRecognizerResult result = recognizer.getResult(stream);
+            return new Decoded(normalize(result.getText()), result.getTokens(), result.getTimestamps());
         } finally {
             stream.release();
             Log.d(TAG, "decode samples=" + samples.length + " ms=" + (System.nanoTime() - t0) / 1000000L);

@@ -67,15 +67,19 @@ public class VoiceMeanTest {
         // Unit vectors sharing 0.8 on the last axis: cosine 0.64, although the rest is unrelated
         float[] a = v(0.6f, 0, 0.8f);
         float[] b = v(0, 0.6f, 0.8f);
-        SpeakerTracker raw = new SpeakerTracker();
-        raw.assign(a, 2f);
-        assertEquals(1, raw.assign(b, 2f));
+        VoiceSession raw = new VoiceSession();
+        raw.add(Voices.pieces(a, 10));
+        raw.add(Voices.pieces(b, 10));
+        assertEquals(1, raw.last());
 
         float[] mean = v(0, 0, 0.8f);
-        SpeakerTracker centred = new SpeakerTracker();
-        assertEquals(1, centred.assign(VoiceMean.centre(a, mean), 2f));
-        assertEquals(2, centred.assign(VoiceMean.centre(b, mean), 2f)); // (1,0,0) and (0,1,0)
-        assertEquals(1, centred.assign(VoiceMean.centre(a, mean), 2f));
+        VoiceSession centred = new VoiceSession();
+        centred.add(Voices.pieces(VoiceMean.centre(a, mean), 10));
+        assertEquals(1, centred.last());
+        centred.add(Voices.pieces(VoiceMean.centre(b, mean), 10)); // (1,0,0) and (0,1,0)
+        assertEquals(2, centred.last());
+        centred.add(Voices.pieces(VoiceMean.centre(a, mean), 10));
+        assertEquals(1, centred.last());
     }
 
     /** Unit tests run in the app module folder, so the shipped file itself can be checked. */

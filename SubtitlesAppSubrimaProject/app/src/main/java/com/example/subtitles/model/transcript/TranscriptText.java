@@ -35,7 +35,7 @@ public final class TranscriptText {
                                 Map<Integer, String> names, ZoneId zone) {
         StringBuilder sb = new StringBuilder(title).append('\n')
                 .append(dateTime(startMillis, zone)).append("\n\n");
-        List<SpeakerLabels.Label> labels = SpeakerLabels.forLines(speakersOf(lines), names);
+        List<SpeakerLabels.Label> labels = SpeakerLabels.whereChanged(speakersOf(lines), names);
         for (int i = 0; i < lines.size(); i++) {
             SpeakerLabels.Label label = labels.get(i);
             if (label != null) {

@@ -198,8 +198,9 @@ public class transcriptManager {
                     if (whisperCorrection) {
                         histText = dictionary.getCorrection(srcLang, histText);
                     }
-                    TranscriptRecorder.getInstance(context).onSentence(histText, seg.getSpeaker());
-                    com.example.subtitles.view.overlay.SubtitleOverlayService.appendHistory(histText, seg.getSpeaker());
+                    long key = TranscriptRecorder.getInstance(context).onSentence(histText,
+                            seg.getSpeaker(), seg.getTurnId(), seg.getRelabels());
+                    com.example.subtitles.view.overlay.SubtitleOverlayService.appendHistory(histText, seg.getSpeaker(), key);
                 }
                 // Only relevant when Whisper-based correction is enabled
                 if (!whisperCorrection) return;

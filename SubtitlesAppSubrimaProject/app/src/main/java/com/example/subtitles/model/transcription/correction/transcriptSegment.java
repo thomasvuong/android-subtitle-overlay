@@ -4,7 +4,10 @@ import android.util.Log;
 
 import com.example.subtitles.model.transcription.correction.whisper.WhisperTranscriber;
 
+import java.util.Collections;
 import java.util.Locale;
+import java.util.Map;
+
 /**
  * Represents a single transcription segment produced by a speech-to-text engine.
  *
@@ -31,6 +34,13 @@ public class transcriptSegment {
 
     /** Who said it: 1, 2, ... within the session, 0 when unknown */
     private final int speaker;
+
+    /** Turn of the speaker analysis, 0 when there is none */
+    private final int turnId;
+
+    /** Earlier turns that turned out to be someone else's: turn to speaker */
+    private final Map<Integer, Integer> relabels;
+
     /**
      * Creates a new transcription segment.
      *
@@ -43,10 +53,25 @@ public class transcriptSegment {
     }
 
     public transcriptSegment(long start, long end, String sentence, int speaker) {
+        this(start, end, sentence, speaker, 0, Collections.emptyMap());
+    }
+
+    public transcriptSegment(long start, long end, String sentence, int speaker, int turnId,
+                             Map<Integer, Integer> relabels) {
         this.start = start;
         this.end = end;
         this.sentence = sentence;
         this.speaker = speaker;
+        this.turnId = turnId;
+        this.relabels = relabels;
+    }
+
+    public int getTurnId() {
+        return turnId;
+    }
+
+    public Map<Integer, Integer> getRelabels() {
+        return relabels;
     }
 
     public int getSpeaker() {

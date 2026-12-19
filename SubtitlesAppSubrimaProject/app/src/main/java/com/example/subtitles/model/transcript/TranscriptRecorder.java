@@ -7,13 +7,19 @@ import android.util.Log;
 import android.widget.Toast;
 
 import com.example.subtitles.model.transcription.speaker.VoiceMemory;
+import com.example.subtitles.model.transcription.speaker.VoiceSession;
 
 import java.io.File;
 import java.io.IOException;
+import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
+import java.util.HashSet;
+import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.TreeMap;
+import java.util.TreeSet;
 import java.util.function.LongSupplier;
 
 /**
@@ -31,21 +37,49 @@ public final class TranscriptRecorder {
 
     /** Recognises people across sessions. Every file gets the voices heard in it beside its text. */
     public interface Voices {
-        /** Speakers of the running session whose voice is that of a remembered person. */
+        /** Names of the running session by speaker, also of remembered people; may change. */
         Map<Integer, String> recognised();
 
-        void save(String id) throws IOException;
+        /** Every number of the running session that means somebody. */
+        Set<Integer> numbers();
+
+        /** Keeps the voices of these new lines (line key to turn) beside the text. */
+        void save(String id, Map<Long, Integer> turnOfLine) throws IOException;
 
         /**
          * The user gave {@code numbers} one name (or took it away).
          *
+         * @param savedLines speaker per line key; null for the running session
          * @return true when the voice will be recognised next time
          */
-        boolean named(String id, boolean running, Collection<Integer> numbers,
+        boolean named(String id, Map<Long, Integer> savedLines, Collection<Integer> numbers,
                       Map<Integer, String> before, Map<Integer, String> after) throws IOException;
+
+        /**
+         * Turns of the running session belong to this speaker.
+         *
+         * @param byHand the user said so about each of them
+         */
+        void assigned(Collection<Integer> turns, int speaker, boolean byHand);
+
+        /**
+         * Lines went from one speaker to another: learns the named ones among the two anew.
+         *
+         * @return true when the voice of {@code to} will be recognised next time
+         */
+        boolean corrected(String id, Map<Long, Integer> savedLines, int from, int to,
+                          Map<Integer, String> names) throws IOException;
+
+        /** Keys of the lines of {@code from} that sound more like the people {@code to}. */
+        Set<Long> similar(String id, List<TranscriptStore.Line> lines, Set<Integer> from,
+                          Set<Integer> to) throws IOException;
 
         void finished(String id, Map<Integer, String> names) throws IOException;
     }
+
+    /** Key of a sentence that is in no file. */
+    public static final long NOT_SAVED = 0;
+    private static final int MAX_SPEAKER = 99;
 
     /** Receives problems; the Android implementation logs and shows a Toast. */
     interface Sink {
@@ -69,11 +103,19 @@ public final class TranscriptRecorder {
     private String pendingName = "";
     /// Speaker names of the running session; kept in memory since every caption redraw needs them
     private Map<Integer, String> speakerNames = new TreeMap<>();
+    /// Speakers whose name the user set or took away; the other names are recognised voices
+    private final Set<Integer> namedByUser = new HashSet<>();
     private boolean errorReported;
     private long lastSentenceMillis;
     private Voices voices; // null: people are not recognised across sessions
     private long voicesSavedMillis;
     private int voicesSavedUpTo;
+    /// Line of each turn, in the current file only
+    private final Map<Integer, Long> keyOfTurn = new TreeMap<>();
+    /// Lines of the current file whose speaker changed after they were said
+    private final Map<Long, Integer> changedSpeakers = new TreeMap<>();
+    /// Lines whose voice is not written yet, with their turn
+    private final Map<Long, Integer> unsavedVoices = new TreeMap<>();
 
     TranscriptRecorder(TranscriptStore store, Sink sink, LongSupplier clock) {
         this.store = store;
@@ -111,10 +153,18 @@ public final class TranscriptRecorder {
         active = true;
         sessionNumber++;
         startMillis = clock.getAsLong();
-        currentId = null;
+        leaveFile();
         pendingName = "";
         speakerNames = new TreeMap<>();
+        namedByUser.clear();
         errorReported = false;
+    }
+
+    private void leaveFile() {
+        currentId = null;
+        keyOfTurn.clear();
+        changedSpeakers.clear();
+        unsavedVoices.clear();
     }
 
     public synchronized void finish() {
@@ -129,49 +179,92 @@ public final class TranscriptRecorder {
         onSentence(text, 0);
     }
 
-    /** @param speaker number within the session, 0 when unknown */
-    public synchronized void onSentence(String text, int speaker) {
-        if (text == null || text.trim().isEmpty()) return;
+    public synchronized long onSentence(String text, int speaker) {
+        return onSentence(text, speaker, VoiceSession.NO_TURN, Collections.emptyMap());
+    }
+
+    /**
+     * @param speaker  number within the session, 0 when unknown
+     * @param relabels earlier turns that turned out to be someone else's: turn to speaker
+     * @return the key of the line in the file, {@link #NOT_SAVED} when there is none
+     */
+    public synchronized long onSentence(String text, int speaker, int turnId,
+                                        Map<Integer, Integer> relabels) {
+        if (text == null || text.trim().isEmpty()) return NOT_SAVED;
         if (!active) {
             sink.onIgnored("sentence outside a session");
-            return;
+            return NOT_SAVED;
         }
         long now = clock.getAsLong();
         if (currentId != null && now - lastSentenceMillis >= NEW_FILE_AFTER_MILLIS) startNew();
         lastSentenceMillis = now;
+        long key = NOT_SAVED;
         try {
             if (currentId == null) {
                 currentId = store.create(startMillis);
                 applyPendingNames(currentId);
             }
-            store.append(currentId, now, text, speaker);
-            if (speaker > 0 && voices != null) recogniseVoices(now, speaker);
+            key = store.append(currentId, now, text, speaker);
+            if (turnId != VoiceSession.NO_TURN) {
+                keyOfTurn.put(turnId, key);
+                unsavedVoices.put(key, turnId);
+            }
+            relabel(relabels);
+            if (voices != null) {
+                followRecognised();
+                if (speaker > 0) saveVoicesInTime(now, speaker);
+            }
         } catch (IOException e) {
             if (!errorReported) {
                 errorReported = true;
                 sink.onError(e);
             }
         }
+        return key;
     }
 
-    private void recogniseVoices(long now, int speaker) throws IOException {
-        for (Map.Entry<Integer, String> e : voices.recognised().entrySet()) {
-            if (speakerNames.containsKey(e.getKey())) continue; // the user knows better
-            store.setSpeakerName(currentId, e.getKey(), e.getValue());
-            speakerNames = TranscriptStore.withSpeakerNames(speakerNames,
-                    Collections.singleton(e.getKey()), e.getValue());
+    private void relabel(Map<Integer, Integer> relabels) throws IOException {
+        Map<Long, Integer> speakers = new TreeMap<>();
+        for (Map.Entry<Integer, Integer> e : relabels.entrySet()) {
+            Long key = keyOfTurn.get(e.getKey()); // null: said in an earlier file
+            if (key != null) speakers.put(key, e.getValue());
         }
+        if (!speakers.isEmpty()) changedSpeakers.putAll(store.setSpeakers(currentId, speakers));
+    }
+
+    /** A name given by voice goes or changes when more speech says otherwise. */
+    private void followRecognised() throws IOException {
+        Map<Integer, String> recognised = voices.recognised();
+        Set<Integer> numbers = new TreeSet<>(speakerNames.keySet());
+        numbers.addAll(recognised.keySet());
+        numbers.removeAll(namedByUser);
+        for (int n : numbers) {
+            Map<Integer, String> names = TranscriptStore.withSpeakerNames(speakerNames,
+                    Collections.singleton(n), recognised.getOrDefault(n, ""));
+            if (names.equals(speakerNames)) continue;
+            store.setSpeakerName(currentId, n, names.get(n));
+            speakerNames = names;
+        }
+    }
+
+    private void saveVoicesInTime(long now, int speaker) throws IOException {
         if (speaker > voicesSavedUpTo || now - voicesSavedMillis >= VOICE_SAVE_MILLIS) {
-            voices.save(currentId);
+            saveVoices();
             voicesSavedUpTo = Math.max(voicesSavedUpTo, speaker);
             voicesSavedMillis = now;
         }
+    }
+
+    private void saveVoices() throws IOException {
+        voices.save(currentId, new TreeMap<>(unsavedVoices));
+        unsavedVoices.clear();
     }
 
     private void finishVoices() {
         voicesSavedUpTo = 0;
         if (currentId == null || voices == null) return;
         try {
+            saveVoices();
             voices.finished(currentId, speakerNames);
         } catch (IOException e) {
             sink.onError(e);
@@ -188,9 +281,19 @@ public final class TranscriptRecorder {
         return currentId;
     }
 
-    /** Saves sentences the user typed or pasted before anything was recognized. */
-    public synchronized void addTyped(java.util.List<String> lines) throws IOException {
-        if (lines.isEmpty()) return;
+    /** Speakers by line key, for lines of the running session that changed after they were said. */
+    public synchronized Map<Long, Integer> changedSpeakers() {
+        return new TreeMap<>(changedSpeakers);
+    }
+
+    /**
+     * Saves sentences the user typed or pasted before anything was recognized.
+     *
+     * @return their keys
+     */
+    public synchronized List<Long> addTyped(List<String> lines) throws IOException {
+        List<Long> keys = new ArrayList<>();
+        if (lines.isEmpty()) return keys;
         long now = clock.getAsLong();
         lastSentenceMillis = now;
         String id = currentId;
@@ -203,7 +306,8 @@ public final class TranscriptRecorder {
                 store.rename(id, pendingName);
             }
         }
-        for (String line : lines) store.append(id, now, line);
+        for (String line : lines) keys.add(store.append(id, now, line));
+        return keys;
     }
 
     private void applyPendingNames(String id) throws IOException {
@@ -225,7 +329,8 @@ public final class TranscriptRecorder {
         Map<Integer, String> after = TranscriptStore.withSpeakerNames(before, numbers, name);
         if (currentId != null) store.setSpeakerNames(currentId, numbers, name);
         speakerNames = after;
-        return currentId != null && learnVoices(currentId, true, numbers, before, after);
+        namedByUser.addAll(numbers);
+        return currentId != null && learnVoices(currentId, numbers, before, after);
     }
 
     /** Renames speakers of any saved session; when it is the running one, captions follow too. */
@@ -234,15 +339,88 @@ public final class TranscriptRecorder {
         if (id.equals(currentId)) return setSpeakerNames(numbers, name);
         Map<Integer, String> before = store.speakerNames(id);
         store.setSpeakerNames(id, numbers, name);
-        return learnVoices(id, false, numbers, before, store.speakerNames(id));
+        return learnVoices(id, numbers, before, store.speakerNames(id));
+    }
+
+    // --- one line said by someone else ---
+
+    /** The user said who spoke this line of any saved session. */
+    public synchronized void correctSpeaker(String id, long key, int speaker) throws IOException {
+        store.pinSpeaker(id, key, speaker);
+        follow(id, Collections.singletonMap(key, speaker), speaker, true);
+    }
+
+    /** Gives more lines to the same speaker, except those the user assigned by hand. */
+    public synchronized int moveLines(String id, Collection<Long> keys, int speaker)
+            throws IOException {
+        Map<Long, Integer> wanted = new TreeMap<>();
+        for (long key : keys) wanted.put(key, speaker);
+        Map<Long, Integer> moved = store.setSpeakers(id, wanted);
+        follow(id, moved, speaker, false);
+        return moved.size();
+    }
+
+    /** The running session goes on from what the user corrected in its file. */
+    private void follow(String id, Map<Long, Integer> changed, int speaker, boolean byHand) {
+        if (!id.equals(currentId)) return;
+        changedSpeakers.putAll(changed);
+        List<Integer> turns = new ArrayList<>();
+        for (Map.Entry<Integer, Long> e : keyOfTurn.entrySet()) {
+            if (changed.containsKey(e.getValue())) turns.add(e.getKey());
+        }
+        if (voices != null) voices.assigned(turns, speaker, byHand);
+    }
+
+    /** Lowest number that means nobody in this session; 0 when there is none left. */
+    public synchronized int freeSpeaker(String id) {
+        Set<Integer> used = new HashSet<>(TranscriptText.speakersOf(store.read(id)));
+        used.addAll(store.speakerNames(id).keySet());
+        if (id.equals(currentId) && voices != null) used.addAll(voices.numbers());
+        for (int n = 1; n <= MAX_SPEAKER; n++) if (!used.contains(n)) return n;
+        return 0;
+    }
+
+    /** Lines of {@code from} that sound like those of {@code to}; empty without saved voices. */
+    public synchronized Set<Long> similarLines(String id, int from, int to) throws IOException {
+        if (voices == null || from <= 0) return Collections.emptySet();
+        if (id.equals(currentId)) saveVoices();
+        List<TranscriptStore.Line> lines = store.read(id);
+        Map<Integer, String> names = store.speakerNames(id);
+        List<Integer> speakers = TranscriptText.speakersOf(lines);
+        Set<Integer> source = SpeakerLabels.sameName(from, speakers, names);
+        if (source.contains(to)) return Collections.emptySet();
+        return voices.similar(id, lines, source, SpeakerLabels.sameName(to, speakers, names));
+    }
+
+    /**
+     * Call when all lines of a correction are moved.
+     *
+     * @return true when the voice of {@code to} will be recognised in later sessions
+     */
+    public synchronized boolean learnCorrected(String id, int from, int to) {
+        if (voices == null) return false;
+        try {
+            return voices.corrected(id, savedLines(id), from, to, store.speakerNames(id));
+        } catch (IOException e) {
+            sink.onError(e); // the lines are corrected already
+            return false;
+        }
+    }
+
+    /** Speaker per line key; null for the running session, which knows its voices itself. */
+    private Map<Long, Integer> savedLines(String id) {
+        if (id.equals(currentId)) return null;
+        Map<Long, Integer> out = new TreeMap<>();
+        for (TranscriptStore.Line line : store.read(id)) out.put(line.millis, line.speaker);
+        return out;
     }
 
     /** The new name is saved already: trouble with the voice must not look like a failed rename. */
-    private boolean learnVoices(String id, boolean running, Collection<Integer> numbers,
+    private boolean learnVoices(String id, Collection<Integer> numbers,
                                 Map<Integer, String> before, Map<Integer, String> after) {
         if (voices == null) return false;
         try {
-            return voices.named(id, running, numbers, before, after);
+            return voices.named(id, savedLines(id), numbers, before, after);
         } catch (IOException e) {
             sink.onError(e);
             return false;
@@ -275,7 +453,7 @@ public final class TranscriptRecorder {
      */
     public synchronized void onDeleted(String id) {
         if (id != null && id.equals(currentId)) {
-            currentId = null;
+            leaveFile();
             pendingName = "";
         }
     }
@@ -290,7 +468,7 @@ public final class TranscriptRecorder {
         finishVoices();
         sessionNumber++;
         startMillis = clock.getAsLong();
-        currentId = null;
+        leaveFile();
         pendingName = "";
         errorReported = false;
     }

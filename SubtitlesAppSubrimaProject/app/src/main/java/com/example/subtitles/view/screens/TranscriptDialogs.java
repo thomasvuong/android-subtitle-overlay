@@ -75,14 +75,8 @@ final class TranscriptDialogs {
     static void showSpeakerRename(Activity activity, String id, SpeakerLabels.Label label,
                                   List<Integer> speakers, Map<Integer, String> names,
                                   Runnable onDone) {
-        EditText input = nameInput(activity, R.string.speaker_name_hint, names.get(label.speaker));
-        input.setFilters(new InputFilter[]{
-                new InputFilter.LengthFilter(TranscriptStore.MAX_SPEAKER_NAME_LENGTH)});
-        new AlertDialog.Builder(activity)
-                .setTitle(activity.getString(R.string.speaker_rename_title, label.name))
-                .setView(padded(activity, input))
-                .setPositiveButton(R.string.saved_rename_ok, (d, w) -> {
-                    String name = input.getText().toString();
+        askSpeakerName(activity, activity.getString(R.string.speaker_rename_title, label.name),
+                activity.getString(R.string.speaker_name_hint), names.get(label.speaker), name -> {
                     try {
                         boolean remembered = TranscriptRecorder.getInstance(activity).setSpeakerNames(id,
                                 SpeakerLabels.sameName(label.speaker, speakers, names), name);
@@ -96,7 +90,21 @@ final class TranscriptDialogs {
                     } catch (IOException e) {
                         toastError(activity, e);
                     }
-                })
+                });
+    }
+
+    /** Asks for the name of a person; {@code onName} also gets a blank one. */
+    static void askSpeakerName(Activity activity, String title, String hint, String value,
+                               Consumer<String> onName) {
+        EditText input = nameInput(activity, R.string.speaker_name_hint, value);
+        input.setHint(hint);
+        input.setFilters(new InputFilter[]{
+                new InputFilter.LengthFilter(TranscriptStore.MAX_SPEAKER_NAME_LENGTH)});
+        new AlertDialog.Builder(activity)
+                .setTitle(title)
+                .setView(padded(activity, input))
+                .setPositiveButton(R.string.saved_rename_ok,
+                        (d, w) -> onName.accept(input.getText().toString()))
                 .setNegativeButton(R.string.saved_cancel, null)
                 .show().getWindow().setSoftInputMode(KEYBOARD_VISIBLE);
     }

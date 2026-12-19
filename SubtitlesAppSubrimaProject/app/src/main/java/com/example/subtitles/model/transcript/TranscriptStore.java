@@ -16,15 +16,18 @@ import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.TreeMap;
 import java.util.regex.Pattern;
 
 /**
  * Plain-file storage of subtitle sessions: {@code <id>.txt} holds one line per sentence
- * ({@code epochMillis TAB text}, then {@code TAB speaker} when the speaker is known),
+ * ({@code epochMillis TAB text}, then {@code TAB speaker} when the speaker is known, with a
+ * {@code !} when the user said so). The time is different in every line and serves as its key.
  * {@code <id>.name} optionally holds a user-chosen name and {@code <id>.speakers} the names given
  * to speakers ({@code number TAB name}).
  * Each append opens and closes the file so a killed app loses nothing already written.
@@ -78,16 +81,26 @@ public final class TranscriptStore {
         public final String text;
         /** 1, 2, ... within the session; 0 when unknown (also in files of older versions). */
         public final int speaker;
+        /** The user said who it is: the app must not change it. */
+        public final boolean pinned;
 
         Line(long millis, String text, int speaker) {
+            this(millis, text, speaker, false);
+        }
+
+        Line(long millis, String text, int speaker, boolean pinned) {
             this.millis = millis;
             this.text = text;
             this.speaker = speaker;
+            this.pinned = pinned;
         }
     }
 
     private final File dir;
     private final ZoneId zone;
+    /// Highest key of the session written last, so that appending need not read the file
+    private String lastKeyId;
+    private long lastKey;
 
     public TranscriptStore(File dir) {
         this(dir, ZoneId.systemDefault());
@@ -109,30 +122,82 @@ public final class TranscriptStore {
         return id;
     }
 
-    public synchronized void append(String id, long millis, String text) throws IOException {
-        append(id, millis, text, 0);
+    public synchronized long append(String id, long millis, String text) throws IOException {
+        return append(id, millis, text, 0);
     }
 
-    public synchronized void append(String id, long millis, String text, int speaker)
+    /** @return the time really stored: later than that of every line before, so it is unique */
+    public synchronized long append(String id, long millis, String text, int speaker)
             throws IOException {
         checkId(id);
         ensureDir();
-        String line = format(new Line(millis, sanitizeText(text), speaker));
-        try (FileOutputStream out = new FileOutputStream(txt(id), true)) {
-            out.write(line.getBytes(StandardCharsets.UTF_8));
+        if (!id.equals(lastKeyId)) {
+            lastKey = Long.MIN_VALUE;
+            for (Line l : readLinesOrThrow(txt(id))) lastKey = Math.max(lastKey, l.millis);
+            lastKeyId = id;
         }
+        long key = lastKey == Long.MIN_VALUE ? millis : Math.max(millis, lastKey + 1);
+        try (FileOutputStream out = new FileOutputStream(txt(id), true)) {
+            out.write(format(new Line(key, sanitizeText(text), speaker))
+                    .getBytes(StandardCharsets.UTF_8));
+        }
+        lastKey = key;
+        return key;
+    }
+
+    /**
+     * Gives lines another speaker; unknown keys and lines the user assigned by hand are left out.
+     *
+     * @return what was really changed
+     */
+    public synchronized Map<Long, Integer> setSpeakers(String id, Map<Long, Integer> speakers)
+            throws IOException {
+        return changeSpeakers(id, speakers, false);
+    }
+
+    /** The user said who spoke this line; {@link #setSpeakers} will not change it any more. */
+    public synchronized void pinSpeaker(String id, long key, int speaker) throws IOException {
+        if (changeSpeakers(id, Collections.singletonMap(key, speaker), true).isEmpty()) {
+            throw new IOException("No such line");
+        }
+    }
+
+    private Map<Long, Integer> changeSpeakers(String id, Map<Long, Integer> speakers,
+                                              boolean byHand) throws IOException {
+        checkId(id);
+        if (!txt(id).isFile()) throw new FileNotFoundException("No such session: " + id);
+        Map<Long, Integer> changed = new TreeMap<>();
+        List<Line> out = new ArrayList<>();
+        for (Line l : readLinesOrThrow(txt(id))) {
+            Integer speaker = speakers.get(l.millis);
+            boolean change = speaker != null
+                    && (byHand || (!l.pinned && l.speaker != speaker));
+            if (change && speaker <= 0) throw new IllegalArgumentException("Bad speaker number");
+            out.add(change ? new Line(l.millis, l.text, speaker, byHand) : l);
+            if (change) changed.put(l.millis, speaker);
+        }
+        if (!changed.isEmpty()) writeLines(id, out);
+        return changed;
+    }
+
+    private void writeLines(String id, List<Line> lines) throws IOException {
+        StringBuilder sb = new StringBuilder();
+        for (Line l : lines) sb.append(format(l));
+        replaceFile(txt(id), new File(dir, id + ".tmp"), sb.toString());
     }
 
     /**
      * Replaces the sentences {@code original} with {@code edited}. {@code original} must sit right
      * before the newest {@code added} lines of the file; anything else means the caller is out of
      * step with the file, and nothing is written.
+     *
+     * @return the keys of the edited sentences
      */
-    public synchronized void replaceTail(String id, List<String> original, int added,
-                                         List<String> edited) throws IOException {
+    public synchronized List<Long> replaceTail(String id, List<String> original, int added,
+                                               List<String> edited) throws IOException {
         checkId(id);
         if (!txt(id).isFile()) throw new FileNotFoundException("No such session: " + id);
-        List<Line> lines = readLines(txt(id));
+        List<Line> lines = readLinesOrThrow(txt(id));
         int end = lines.size() - added;
         int start = end - original.size();
         if (start < 0) throw new IOException("Session changed while editing");
@@ -141,13 +206,15 @@ public final class TranscriptStore {
                 throw new IOException("Session changed while editing");
             }
         }
+        List<Line> replaced = withTimes(lines, start, end, edited, parseStart(id));
         List<Line> out = new ArrayList<>(lines.subList(0, start));
-        out.addAll(withTimes(lines.subList(start, end), edited, parseStart(id)));
+        out.addAll(replaced);
         out.addAll(lines.subList(end, lines.size()));
-
-        StringBuilder sb = new StringBuilder();
-        for (Line l : out) sb.append(format(l));
-        replaceFile(txt(id), new File(dir, id + ".tmp"), sb.toString());
+        writeLines(id, out);
+        lastKeyId = null; // a sentence added at the end may have a higher key
+        List<Long> keys = new ArrayList<>();
+        for (Line l : replaced) keys.add(l.millis);
+        return keys;
     }
 
     /** Writes a temporary file first, so a killed app leaves either the old or the new content. */
@@ -159,22 +226,40 @@ public final class TranscriptStore {
     }
 
     private static String format(Line l) {
-        return l.millis + "\t" + l.text + (l.speaker > 0 ? "\t" + l.speaker : "") + "\n";
+        return l.millis + "\t" + l.text + (l.speaker > 0 ? "\t" + l.speaker : "")
+                + (l.speaker > 0 && l.pinned ? "!" : "") + "\n";
     }
 
-    /** Untouched sentences keep time and speaker; changed ones take those of the line they replace. */
-    private static List<Line> withTimes(List<Line> old, List<String> edited, long fallback) {
+    /**
+     * The edited form of lines {@code start} to {@code end}. Untouched sentences keep time and
+     * speaker; changed ones take those of the line they replace. When several stem from one line,
+     * only one can keep its time; the others get the next free ones.
+     */
+    private static List<Line> withTimes(List<Line> all, int start, int end, List<String> edited,
+                                        long fallback) {
+        List<Line> old = all.subList(start, end);
         List<String> oldTexts = new ArrayList<>();
         for (Line l : old) oldTexts.add(l.text.trim());
         int[] sources = EditMapping.sources(oldTexts, edited);
+        int[] heirs = EditMapping.heirs(sources, oldTexts, edited);
+        Set<Long> used = new HashSet<>();
+        for (Line l : all) used.add(l.millis);
         List<Line> out = new ArrayList<>();
         for (int i = 0; i < edited.size(); i++) {
             String text = sanitizeText(edited.get(i));
             Line from = sources[i] < 0 ? null : old.get(sources[i]);
-            out.add(from == null ? new Line(fallback, text, 0)
-                    : new Line(from.millis, text, from.speaker));
+            long millis = from == null ? fallback : from.millis;
+            if (from == null || heirs[sources[i]] != i) millis = firstFree(millis, used);
+            out.add(from == null ? new Line(millis, text, 0)
+                    : new Line(millis, text, from.speaker, from.pinned));
         }
         return out;
+    }
+
+    private static long firstFree(long millis, Set<Long> used) {
+        long free = millis;
+        while (!used.add(free)) free++;
+        return free;
     }
 
     /** Names given to speakers of the session; speakers without one are not in the map. */
@@ -263,6 +348,7 @@ public final class TranscriptStore {
         if (speakers.exists() && !speakers.delete()) throw new IOException("Cannot delete names");
         File voices = new File(dir, id + ".voices");
         if (voices.exists() && !voices.delete()) throw new IOException("Cannot delete voices");
+        if (id.equals(lastKeyId)) lastKeyId = null;
         File file = txt(id);
         if (file.exists() && !file.delete()) throw new IOException("Cannot delete session");
     }
@@ -364,17 +450,35 @@ public final class TranscriptStore {
 
     private static List<Line> readLines(File f) {
         List<Line> out = new ArrayList<>();
-        if (!f.isFile()) return out;
-        try (BufferedReader r = reader(f)) {
-            String raw;
-            while ((raw = r.readLine()) != null) {
-                Line line = parseLine(raw);
-                if (line != null) out.add(line);
-            }
+        try {
+            readLines(f, out);
         } catch (IOException e) {
             // Return what was read so far; a half-readable file must not hide the session.
         }
         return out;
+    }
+
+    /** For writing back: a half-read file would lose its other half. */
+    private static List<Line> readLinesOrThrow(File f) throws IOException {
+        List<Line> out = new ArrayList<>();
+        readLines(f, out);
+        return out;
+    }
+
+    private static void readLines(File f, List<Line> out) throws IOException {
+        if (!f.isFile()) return;
+        Set<Long> used = new HashSet<>();
+        try (BufferedReader r = reader(f)) {
+            String raw;
+            while ((raw = r.readLine()) != null) {
+                Line line = parseLine(raw);
+                if (line == null) continue;
+                // Older versions could give several lines the same time
+                long key = firstFree(line.millis, used);
+                out.add(key == line.millis ? line
+                        : new Line(key, line.text, line.speaker, line.pinned));
+            }
+        }
     }
 
     private static Line parseLine(String raw) {
@@ -384,13 +488,20 @@ public final class TranscriptStore {
             long millis = Long.parseLong(raw.substring(0, tab));
             String text = raw.substring(tab + 1);
             int speaker = 0;
+            boolean pinned = false;
             // Texts are stored without tabs, so a second tab can only start the speaker column
             int second = text.lastIndexOf('\t');
-            if (second >= 0 && parseSpeaker(text.substring(second + 1)) >= 0) {
-                speaker = parseSpeaker(text.substring(second + 1));
-                text = text.substring(0, second);
+            if (second >= 0) {
+                String column = text.substring(second + 1);
+                boolean marked = column.endsWith("!");
+                int number = parseSpeaker(marked ? column.substring(0, column.length() - 1) : column);
+                if (number >= 0) {
+                    speaker = number;
+                    pinned = marked;
+                    text = text.substring(0, second);
+                }
             }
-            return text.trim().isEmpty() ? null : new Line(millis, text, speaker);
+            return text.trim().isEmpty() ? null : new Line(millis, text, speaker, pinned);
         } catch (NumberFormatException e) {
             return null;
         }

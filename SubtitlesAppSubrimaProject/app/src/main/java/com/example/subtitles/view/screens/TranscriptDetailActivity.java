@@ -40,6 +40,7 @@ public class TranscriptDetailActivity extends AppCompatActivity {
     private TextView body;
     private View scroll;
     private View speakersButton;
+    private LineSpeakerDialogs lineSpeakers;
     private TranscriptStore.Session session;
     private List<TranscriptStore.Line> lines;
     private Map<Integer, String> speakerNames;
@@ -51,6 +52,7 @@ public class TranscriptDetailActivity extends AppCompatActivity {
         store = TranscriptRecorder.getInstance(this).store();
         id = getIntent().getStringExtra(EXTRA_ID);
         setContentView(R.layout.activity_transcript_detail);
+        lineSpeakers = new LineSpeakerDialogs(this, id, io, this::load);
         title = findViewById(R.id.tvTitle);
         subtitle = findViewById(R.id.tvSubtitle);
         body = findViewById(R.id.tvBody);
@@ -142,13 +144,13 @@ public class TranscriptDetailActivity extends AppCompatActivity {
             return;
         }
         SpannableStringBuilder sb = new SpannableStringBuilder();
-        List<SpeakerLabels.Label> labels = SpeakerLabels.forLines(speakers, speakerNames);
+        List<SpeakerLabels.Label> labels = SpeakerLabels.forLines(lines, speakerNames,
+                getString(R.string.speaker_unknown));
         for (int i = 0; i < lines.size(); i++) {
             TranscriptStore.Line line = lines.get(i);
             if (sb.length() > 0) sb.append("\n\n");
-            if (labels.get(i) != null) {
-                SpeakerLabelSpan.append(sb, labels.get(i), this::renameSpeaker);
-            }
+            SpeakerLabelSpan.append(sb, labels.get(i),
+                    label -> lineSpeakers.show(label, lines, speakerNames, this::renameSpeaker));
             int start = sb.length();
             sb.append(TranscriptText.time(line.millis, ZoneId.systemDefault())).append("  ");
             int end = sb.length();

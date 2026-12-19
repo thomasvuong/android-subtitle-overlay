@@ -11,6 +11,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
+import java.util.function.UnaryOperator;
 
 /**
  * Pure-Java rolling history of finalized subtitle sentences.
@@ -22,10 +23,13 @@ public class SubtitleHistory {
     private static final class Item {
         final String text;
         final int speaker;
+        /** Its line in the saved file, 0 when it is in none. */
+        final long key;
 
-        Item(String text, int speaker) {
+        Item(String text, int speaker, long key) {
             this.text = text;
             this.speaker = speaker;
+            this.key = key;
         }
     }
 
@@ -42,8 +46,8 @@ public class SubtitleHistory {
 
     private final LinkedList<Item> items = new LinkedList<>();
     private Map<Integer, String> speakerNames = new TreeMap<>();
-    /// Speakers whose lines left the screen (past the cap)
-    private final Set<Integer> goneSpeakers = new HashSet<>();
+    /// Lines that left the screen (past the cap), without their text
+    private final List<Item> gone = new ArrayList<>();
     /// Last sentences exactly as recognized: live text overlaps these even after the user edits them
     private final LinkedList<String> recentRaw = new LinkedList<>();
 
@@ -52,12 +56,19 @@ public class SubtitleHistory {
         append(sentence, 0);
     }
 
-    /** @param speaker number within the running session, 0 when unknown */
     public void append(String sentence, int speaker) {
+        append(sentence, speaker, 0);
+    }
+
+    /**
+     * @param speaker number within the running session, 0 when unknown
+     * @param key     its line in the saved file, 0 when it is in none
+     */
+    public void append(String sentence, int speaker, long key) {
         if (sentence == null) return;
         String s = sentence.trim();
         if (s.isEmpty()) return;
-        items.addLast(new Item(s, speaker));
+        items.addLast(new Item(s, speaker, key));
         recentRaw.addLast(s);
         while (recentRaw.size() > OVERLAP_LINES) recentRaw.removeFirst();
         trim();
@@ -65,8 +76,8 @@ public class SubtitleHistory {
 
     private void trim() {
         while (items.size() > MAX_LINES) {
-            Item gone = items.removeFirst();
-            goneSpeakers.add(gone.speaker);
+            Item first = items.removeFirst();
+            gone.add(new Item("", first.speaker, first.key));
         }
     }
 
@@ -77,7 +88,7 @@ public class SubtitleHistory {
     public void startSession() {
         items.clear();
         speakerNames = new TreeMap<>();
-        goneSpeakers.clear();
+        gone.clear();
     }
 
     /** Recognition restarted: the raw overlap buffer is no longer valid. */
@@ -90,15 +101,23 @@ public class SubtitleHistory {
         speakerNames = new TreeMap<>(names);
     }
 
-    /** Every speaker of the running session so far, as in its saved file. */
-    public Set<Integer> sessionSpeakers() {
-        Set<Integer> out = new HashSet<>(goneSpeakers);
-        for (Item it : items) out.add(it.speaker);
-        return out;
+    /** Lines (by key) that turned out to be someone else's. */
+    public void setSpeakers(Map<Long, Integer> speakers) {
+        if (speakers.isEmpty()) return;
+        UnaryOperator<Item> change = it -> {
+            Integer speaker = it.key == 0 ? null : speakers.get(it.key);
+            return speaker == null ? it : new Item(it.text, speaker, it.key);
+        };
+        items.replaceAll(change);
+        gone.replaceAll(change);
     }
 
-    private boolean labelsNeeded() {
-        return SpeakerLabels.needed(sessionSpeakers(), speakerNames);
+    /** Every speaker of the running session so far, as in its saved file. */
+    public Set<Integer> sessionSpeakers() {
+        Set<Integer> out = new HashSet<>();
+        for (Item it : gone) out.add(it.speaker);
+        for (Item it : items) out.add(it.speaker);
+        return out;
     }
 
     private static List<String> texts(List<Item> list) {
@@ -107,16 +126,24 @@ public class SubtitleHistory {
         return out;
     }
 
-    /** All lines with the labels to show. */
+    /** All lines, each with the name of its speaker if known. */
     public List<Row> rows() {
-        boolean labelled = labelsNeeded();
         List<Row> out = new ArrayList<>();
-        SpeakerLabels.Label previous = null;
         for (Item it : items) {
-            SpeakerLabels.Label label = labelled ? SpeakerLabels.of(it.speaker, speakerNames) : null;
-            boolean show = SpeakerLabels.changes(previous, label);
-            out.add(new Row(it.text, show ? label : null));
-            previous = label;
+            out.add(new Row(it.text, SpeakerLabels.of(it.speaker, speakerNames)));
+        }
+        return out;
+    }
+
+    /** All lines for copying: names only where the speaker changes. */
+    public List<Row> rowsToCopy() {
+        List<Integer> speakers = new ArrayList<>();
+        for (Item it : items) speakers.add(it.speaker);
+        List<SpeakerLabels.Label> labels =
+                SpeakerLabels.whereChanged(speakers, sessionSpeakers(), speakerNames);
+        List<Row> out = new ArrayList<>();
+        for (int i = 0; i < items.size(); i++) {
+            out.add(new Row(items.get(i).text, labels.get(i)));
         }
         return out;
     }
@@ -129,8 +156,12 @@ public class SubtitleHistory {
         return new ArrayList<>(recentRaw);
     }
 
-    /** Replaces the session's lines with {@code edited}, keeping the newest {@code added} ones. */
-    public void replaceSession(List<String> edited, int added) {
+    /**
+     * Replaces the session's lines with {@code edited}, keeping the newest {@code added} ones.
+     *
+     * @param keys the lines of {@code edited} in the saved file
+     */
+    public void replaceSession(List<String> edited, int added, List<Long> keys) {
         List<Item> current = new ArrayList<>(items);
         int split = current.size() - Math.min(added, current.size());
         List<Item> old = current.subList(0, split);
@@ -139,7 +170,7 @@ public class SubtitleHistory {
         int[] sources = EditMapping.sources(texts(old), edited);
         for (int i = 0; i < sources.length; i++) {
             int speaker = sources[i] < 0 ? 0 : old.get(sources[i]).speaker;
-            items.addLast(new Item(edited.get(i), speaker));
+            items.addLast(new Item(edited.get(i), speaker, keys.get(i)));
         }
         items.addAll(kept);
         trim();

@@ -299,17 +299,42 @@ public class TranscriptRecorderTest {
     private static final class FakeVoices implements TranscriptRecorder.Voices {
         final java.util.Map<Integer, String> known = new java.util.TreeMap<>();
         final List<String> calls = new ArrayList<>();
+        final List<Integer> savedTurns = new ArrayList<>();
+        final java.util.Set<Integer> numbers = new java.util.TreeSet<>();
         boolean broken;
 
         @Override public java.util.Map<Integer, String> recognised() { return known; }
-        @Override public void save(String id) { calls.add("save " + id); }
+        @Override public java.util.Set<Integer> numbers() { return numbers; }
 
-        @Override public boolean named(String id, boolean running,
+        @Override public void save(String id, java.util.Map<Long, Integer> turnOfLine) {
+            calls.add("save " + id);
+            savedTurns.addAll(turnOfLine.values());
+        }
+
+        @Override public void assigned(java.util.Collection<Integer> turns, int speaker,
+                                       boolean byHand) {
+            calls.add("assigned " + turns + speaker + byHand);
+        }
+
+        @Override public boolean corrected(String id, java.util.Map<Long, Integer> savedLines,
+                                           int from, int to, java.util.Map<Integer, String> names) {
+            calls.add("corrected " + savedLines + from + to + names);
+            return true;
+        }
+
+        @Override public java.util.Set<Long> similar(String id, List<TranscriptStore.Line> lines,
+                                                     java.util.Set<Integer> from,
+                                                     java.util.Set<Integer> to) {
+            calls.add("similar " + lines.size() + from + to);
+            return java.util.Collections.singleton(1L);
+        }
+
+        @Override public boolean named(String id, java.util.Map<Long, Integer> savedLines,
                                        java.util.Collection<Integer> numbers,
                                        java.util.Map<Integer, String> before,
                                        java.util.Map<Integer, String> after) throws IOException {
             if (broken) throw new IOException("voice");
-            calls.add("named " + running + numbers + before + after);
+            calls.add("named " + (savedLines == null) + numbers + before + after);
             return true;
         }
 
@@ -347,9 +372,10 @@ public class TranscriptRecorderTest {
         assertEquals(3, v.calls.size());
         String first = recorder.currentId();
         recorder.startNew();
-        assertEquals("finished " + first + "{}", v.calls.get(3));
+        assertEquals("[save " + first + ", finished " + first + "{}]",
+                v.calls.subList(3, 5).toString());
         recorder.onSentence("e", 1);
-        assertEquals("save " + recorder.currentId(), v.calls.get(4));
+        assertEquals("save " + recorder.currentId(), v.calls.get(5));
     }
 
     @Test
@@ -376,5 +402,222 @@ public class TranscriptRecorderTest {
         assertTrue(recorder.setSpeakerNames(id, java.util.Arrays.asList(1), "An"));
         assertTrue(recorder.setSpeakerNames(id, java.util.Arrays.asList(1), "B"));
         assertEquals("[named false[1]{}{1=An}, named false[1]{1=An}{1=B}]", v.calls.toString());
+    }
+
+    private static java.util.Map<Integer, Integer> relabel(int... pairs) {
+        java.util.Map<Integer, Integer> out = new java.util.TreeMap<>();
+        for (int i = 0; i < pairs.length; i += 2) out.put(pairs[i], pairs[i + 1]);
+        return out;
+    }
+
+    private List<Integer> speakers() {
+        return TranscriptText.speakersOf(store.read(recorder.currentId()));
+    }
+
+    @Test
+    public void earlierLinesFollowTheirTurn() {
+        recorder.begin();
+        long a = recorder.onSentence("a", 1, 1, relabel());
+        long b = recorder.onSentence("b", 1, 2, relabel());
+        assertEquals(now.get(), a);
+        assertEquals(a + 1, b); // said in the same moment, still two keys
+        recorder.onSentence("c", 2, 3, relabel(2, 2, 77, 5));
+        assertEquals(java.util.Arrays.asList(1, 2, 2), speakers());
+        assertEquals("{" + b + "=2}", recorder.changedSpeakers().toString());
+    }
+
+    @Test
+    public void relabelsStayInTheRunningFile() throws Exception {
+        recorder.begin();
+        recorder.onSentence("a", 1, 1, relabel());
+        String first = recorder.currentId();
+        now.addAndGet(5000);
+        recorder.startNew();
+        recorder.onSentence("b", 1, 2, relabel());
+        recorder.onSentence("c", 2, 3, relabel(1, 2, 2, 2));
+        assertEquals(1, store.read(first).get(0).speaker);
+        assertEquals(java.util.Arrays.asList(2, 2), speakers());
+        assertEquals(1, recorder.changedSpeakers().size());
+        recorder.begin();
+        assertTrue(recorder.changedSpeakers().isEmpty());
+    }
+
+    @Test
+    public void correctionByHandReachesTheWindowAndSurvivesRelabels() throws Exception {
+        FakeVoices v = new FakeVoices();
+        recorder.setVoices(v);
+        recorder.begin();
+        long a = recorder.onSentence("a", 1, 1, relabel());
+        long b = recorder.onSentence("b", 1, 2, relabel());
+        String id = recorder.currentId();
+        v.calls.clear();
+        recorder.correctSpeaker(id, a, 2);
+        assertEquals(1, recorder.moveLines(id, java.util.Arrays.asList(a, b), 3)); // a is pinned
+        assertEquals("[assigned [1]2true, assigned [2]3false]", v.calls.toString());
+        assertEquals("{" + a + "=2, " + b + "=3}", recorder.changedSpeakers().toString());
+        recorder.onSentence("c", 1, 3, relabel(1, 1, 2, 1));
+        assertEquals(java.util.Arrays.asList(2, 1, 1), speakers());
+        assertEquals(Integer.valueOf(2), recorder.changedSpeakers().get(a));
+    }
+
+    @Test
+    public void correctionOfASavedSessionLeavesTheRunningOneAlone() throws Exception {
+        FakeVoices v = new FakeVoices();
+        recorder.setVoices(v);
+        recorder.begin();
+        long a = recorder.onSentence("a", 1, 1, relabel());
+        String first = recorder.currentId();
+        recorder.startNew();
+        now.addAndGet(5000);
+        recorder.onSentence("b", 1, 2, relabel());
+        v.calls.clear();
+        recorder.correctSpeaker(first, a, 2);
+        assertTrue(recorder.learnCorrected(first, 1, 2));
+        assertEquals("[corrected {" + a + "=2}12{}]", v.calls.toString());
+        assertTrue(recorder.changedSpeakers().isEmpty());
+        assertEquals(2, store.read(first).get(0).speaker);
+    }
+
+    @Test
+    public void freeNumberMeansNobodyInFileNamesOrSession() throws Exception {
+        FakeVoices v = new FakeVoices();
+        v.numbers.add(4);
+        recorder.setVoices(v);
+        recorder.begin();
+        recorder.onSentence("a", 1);
+        recorder.setSpeakerName(2, "An");
+        String id = recorder.currentId();
+        assertEquals(3, recorder.freeSpeaker(id));
+        store.append(id, 0, "b", 3);
+        assertEquals(5, recorder.freeSpeaker(id));
+        recorder.finish();
+        assertEquals(4, recorder.freeSpeaker(id)); // numbers of the session mean nothing here
+    }
+
+    @Test
+    public void similarLinesAreAskedByPersonNotByNumber() throws Exception {
+        FakeVoices v = new FakeVoices();
+        recorder.setVoices(v);
+        recorder.begin();
+        recorder.onSentence("a", 1);
+        recorder.onSentence("b", 2);
+        recorder.onSentence("c", 3);
+        String id = recorder.currentId();
+        recorder.setSpeakerNames(java.util.Arrays.asList(1, 3), "An");
+        v.calls.clear();
+        assertEquals(1, recorder.similarLines(id, 1, 2).size());
+        assertEquals("[save " + id + ", similar 3[1, 3][2]]", v.calls.toString());
+        assertTrue(recorder.similarLines(id, 1, 3).isEmpty()); // the same person
+        assertTrue(recorder.similarLines(id, 0, 1).isEmpty());
+    }
+
+    @Test
+    public void everyVoiceIsWrittenOnce() {
+        FakeVoices v = new FakeVoices();
+        recorder.setVoices(v);
+        recorder.begin();
+        recorder.onSentence("a", 1, 1, relabel());
+        recorder.onSentence("b", 1, 2, relabel());
+        recorder.onSentence("c", 1, 3, relabel());
+        recorder.finish();
+        assertEquals("[1, 2, 3]", v.savedTurns.toString());
+    }
+
+    @Test
+    public void sentenceThatIsNotSavedHasNoKey() {
+        assertEquals(TranscriptRecorder.NOT_SAVED, recorder.onSentence("a", 1, 1, relabel()));
+        recorder.begin();
+        assertEquals(TranscriptRecorder.NOT_SAVED, recorder.onSentence(" ", 1, 1, relabel()));
+    }
+
+    private FakeVoices talkWith(String known) {
+        FakeVoices v = new FakeVoices();
+        v.known.put(1, known);
+        recorder.setVoices(v);
+        recorder.begin();
+        recorder.onSentence("a", 1);
+        assertNames("{1=" + known + "}");
+        return v;
+    }
+
+    /** On screen and in the file. */
+    private void assertNames(String names) {
+        assertEquals(names, recorder.speakerNames().toString());
+        assertEquals(names, store.speakerNames(recorder.currentId()).toString());
+    }
+
+    @Test
+    public void recognisedNameMovesToTheRightSpeaker() throws Exception {
+        FakeVoices v = talkWith("Lan");
+        v.known.put(2, "Lan");
+        recorder.onSentence("b", 2);
+        assertNames("{1=Lan, 2=Lan}"); // one person may have two numbers
+        v.known.remove(1);
+        recorder.onSentence("c", 2);
+        assertNames("{2=Lan}");
+        assertEquals("2\tLan\n", new String(java.nio.file.Files.readAllBytes(new File(tmp.getRoot(),
+                "t/" + recorder.currentId() + ".speakers").toPath()), "UTF-8"));
+        v.known.put(2, "Hoa");
+        recorder.onSentence("d", 0); // also when nobody is known to say this one
+        assertNames("{2=Hoa}");
+        v.known.clear();
+        recorder.onSentence("e", 1, 5, relabel(1, 2));
+        assertNames("{}");
+    }
+
+    @Test
+    public void namesOfTheUserAreNotTouchedByVoices() throws Exception {
+        FakeVoices v = talkWith("Lan");
+        recorder.setSpeakerName(1, "Cúc");
+        recorder.setSpeakerName(2, "Lan"); // typed, so it stays without a similar voice
+        recorder.onSentence("b", 2);
+        assertNames("{1=Cúc, 2=Lan}");
+        v.known.clear();
+        recorder.onSentence("c", 1);
+        assertNames("{1=Cúc, 2=Lan}");
+        v.known.put(1, "Lan");
+        recorder.setSpeakerName(1, "");
+        recorder.onSentence("d", 1);
+        assertNames("{2=Lan}");
+    }
+
+    @Test
+    public void recognisedNamesGoOnInANewFileAndStillFollowTheVoice() throws Exception {
+        FakeVoices v = talkWith("Lan");
+        String first = recorder.currentId();
+        now.addAndGet(5000);
+        recorder.startNew();
+        recorder.onSentence("b", 1);
+        assertNames("{1=Lan}");
+        now.addAndGet(TranscriptRecorder.NEW_FILE_AFTER_MILLIS);
+        v.known.clear();
+        v.known.put(2, "Lan");
+        recorder.onSentence("c", 2);
+        assertNames("{2=Lan}");
+        assertEquals(3, store.list().size());
+        assertEquals("{1=Lan}", store.speakerNames(first).toString());
+        recorder.setSpeakerName(2, "");
+        now.addAndGet(5000);
+        recorder.startNew();
+        recorder.onSentence("d", 2);
+        assertNames("{}"); // the numbers still mean the same people
+        recorder.finish();
+        now.addAndGet(5000);
+        recorder.begin();
+        recorder.onSentence("e", 2);
+        assertNames("{2=Lan}"); // other people now
+    }
+
+    @Test
+    public void namesAreWrittenOnlyWhenTheyChange() {
+        FakeVoices v = talkWith("Lan");
+        File names = new File(tmp.getRoot(), "t/" + recorder.currentId() + ".speakers");
+        assertTrue(names.setLastModified(1_000_000L));
+        recorder.onSentence("b", 1);
+        recorder.onSentence("c", 2);
+        assertEquals(1_000_000L, names.lastModified());
+        v.known.put(2, "Hoa");
+        recorder.onSentence("d", 2);
+        assertTrue(names.lastModified() > 1_000_000L);
     }
 }

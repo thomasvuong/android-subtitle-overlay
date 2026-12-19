@@ -40,6 +40,11 @@ final class OpenSegment {
         return Arrays.copyOf(audio.data, cut);
     }
 
+    /** Copy of {@code length} samples from {@code from} on. */
+    float[] range(int from, int length) {
+        return Arrays.copyOfRange(audio.data, from, from + length);
+    }
+
     int lead(int cut) {
         return level.lead(cut);
     }
