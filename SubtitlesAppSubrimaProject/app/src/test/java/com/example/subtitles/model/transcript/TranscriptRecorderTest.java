@@ -27,9 +27,12 @@ public class TranscriptRecorderTest {
     private final AtomicLong now = new AtomicLong();
     private TranscriptRecorder recorder;
 
+    private final List<TranscriptStore.Session> saved = new ArrayList<>();
+
     private final TranscriptRecorder.Sink sink = new TranscriptRecorder.Sink() {
         @Override public void onError(IOException e) { errors.add(e); }
         @Override public void onIgnored(String reason) { ignored.add(reason); }
+        @Override public void onSaved(TranscriptStore.Session session) { saved.add(session); }
     };
 
     private static long at(int h, int mi, int s) {
@@ -216,5 +219,80 @@ public class TranscriptRecorderTest {
         } catch (IOException expected) {
             assertTrue(recorder.speakerNames().isEmpty());
         }
+    }
+
+    @Test
+    public void finishAnnouncesTheSavedSession() throws Exception {
+        recorder.begin();
+        recorder.onSentence("a");
+        recorder.onSentence("b");
+        recorder.finish();
+        assertEquals(1, saved.size());
+        assertEquals(2, saved.get(0).lineCount);
+        // a silent session produces no announcement
+        saved.clear();
+        recorder.begin();
+        recorder.finish();
+        assertEquals(0, saved.size());
+    }
+
+    @Test
+    public void startNewOpensASecondFileWithOnlyNewSentences() throws Exception {
+        recorder.begin();
+        recorder.onSentence("a", 1);
+        recorder.setSpeakerName(1, "An");
+        String first = recorder.currentId();
+        int snBefore = recorder.sessionNumber();
+        now.set(now.get() + 5000);
+        recorder.startNew();
+        assertEquals(null, recorder.currentId());
+        assertEquals(1, saved.size());
+        assertEquals(1, saved.get(0).lineCount);
+        now.set(now.get() + 1000);
+        recorder.onSentence("b", 1);
+        List<TranscriptStore.Session> list = store.list();
+        assertEquals(2, list.size());
+        assertEquals(first, list.get(1).id); // newest first
+        assertEquals(1, store.read(first).size());
+        assertEquals("a", store.read(first).get(0).text);
+        assertEquals(1, store.read(list.get(0).id).size());
+        assertEquals("b", store.read(list.get(0).id).get(0).text);
+        assertEquals("{1=An}", store.speakerNames(list.get(0).id).toString());
+        assertEquals(snBefore + 1, recorder.sessionNumber());
+    }
+
+    @Test
+    public void sentenceAfterTypedTextStaysInTheSameFile() throws Exception {
+        recorder.begin();
+        recorder.addTyped(java.util.Arrays.asList("gõ tay"));
+        recorder.onSentence("a");
+        assertEquals(1, store.list().size());
+    }
+
+    @Test
+    public void startNewWithoutSentencesDoesNothing() throws Exception {
+        recorder.begin();
+        assertEquals(null, recorder.currentId());
+        int sn = recorder.sessionNumber();
+        recorder.startNew();
+        assertEquals(sn, recorder.sessionNumber());
+        assertEquals(0, saved.size());
+    }
+
+    @Test
+    public void longSilenceOpensANewFile() throws Exception {
+        recorder.begin();
+        now.set(at(9, 0, 0));
+        recorder.onSentence("a");
+        assertEquals(1, store.list().size());
+        // gap exactly 10 min → new file
+        now.set(at(9, 10, 0));
+        recorder.onSentence("b");
+        assertEquals(2, store.list().size());
+        // gap 9 min 59 s → no new file
+        long t = now.get();
+        now.set(t + 9 * 60 * 1000L + 59 * 1000L);
+        recorder.onSentence("c");
+        assertEquals(2, store.list().size());
     }
 }

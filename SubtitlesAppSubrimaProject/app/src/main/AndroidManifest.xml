@@ -100,6 +100,8 @@
         <!-- Saved subtitle sessions: list and detail (internal only). -->
         <activity
             android:name=".view.screens.TranscriptListActivity"
+            android:taskAffinity="com.example.subtitles.saved"
+            android:excludeFromRecents="true"
             android:exported="false" />
         <activity
             android:name=".view.screens.TranscriptDetailActivity"

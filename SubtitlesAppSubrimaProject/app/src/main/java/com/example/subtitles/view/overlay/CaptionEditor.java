@@ -37,8 +37,19 @@ final class CaptionEditor {
     }
 
     void open(List<String> lines) {
+        open(lines, -1);
+    }
+
+    void open(List<String> lines, int selected) {
         input.setText(String.join("\n\n", lines));
-        input.setSelection(input.getText().length());
+        if (selected < 0) {
+            input.setSelection(input.getText().length());
+        } else {
+            int offset = 0;
+            for (int i = 0; i < selected; i++) offset += lines.get(i).length() + 2;
+            int end = offset + lines.get(selected).length();
+            input.setSelection(offset, Math.min(end, input.getText().length()));
+        }
         panel.setVisibility(View.VISIBLE);
         input.requestFocus();
     }

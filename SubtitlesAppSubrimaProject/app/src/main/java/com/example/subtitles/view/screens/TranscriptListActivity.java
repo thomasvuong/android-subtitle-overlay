@@ -16,6 +16,7 @@ import com.example.subtitles.R;
 import com.example.subtitles.model.transcript.TranscriptRecorder;
 import com.example.subtitles.model.transcript.TranscriptStore;
 import com.example.subtitles.view.overlay.FloatingToggleButtonService;
+import com.example.subtitles.view.overlay.SubtitleOverlayService;
 
 import java.time.Instant;
 import java.time.ZoneId;
@@ -66,11 +67,13 @@ public class TranscriptListActivity extends AppCompatActivity {
     protected void onStart() {
         super.onStart();
         FloatingToggleButtonService.suspend();
+        SubtitleOverlayService.suspend();
     }
 
     @Override
     protected void onStop() {
         FloatingToggleButtonService.resume();
+        SubtitleOverlayService.resume();
         super.onStop();
     }
 

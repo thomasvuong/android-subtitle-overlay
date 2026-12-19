@@ -111,6 +111,17 @@
             android:text=""
             android:textSize="16sp" />
 
+        <!-- Opens the saved files, also while the subtitles are off -->
+        <TextView
+            android:id="@+id/openSaved"
+            android:layout_width="48dp"
+            android:layout_height="48dp"
+            android:gravity="center"
+            android:text="📁"
+            android:textSize="24sp"
+            android:contentDescription="@string/overlay_saved_files"
+            android:background="?android:attr/selectableItemBackgroundBorderless" />
+
         <!-- Close the whole app (stops everything, removes this button) -->
         <TextView
             android:id="@+id/closeApp"

@@ -80,17 +80,27 @@ public class SubtitleHistoryTest {
     }
 
     @Test
-    public void replaceSessionKeepsEarlierSessionAndNewLines() {
+    public void startSessionEmptiesWindow() {
         SubtitleHistory h = new SubtitleHistory();
-        h.append("cũ");
+        h.append("cũ", 5);
+        h.setSpeakerNames(Collections.singletonMap(5, "Old"));
         h.startSession();
+        assertTrue(h.lines().isEmpty());
+        assertTrue(h.sessionSpeakers().isEmpty());
         h.append("a");
         h.append("b");
         assertEquals(Arrays.asList("a", "b"), h.sessionLines());
+    }
+
+    @Test
+    public void replaceSessionWithinOneSession() {
+        SubtitleHistory h = new SubtitleHistory();
+        h.append("a");
+        h.append("b");
         h.append("mới");
         h.replaceSession(Arrays.asList("A"), 1);
-        assertEquals(Arrays.asList("cũ", "A", "mới"), h.lines());
         assertEquals(Arrays.asList("A", "mới"), h.sessionLines());
+        assertEquals(Arrays.asList("A", "mới"), h.lines());
     }
 
     @Test
@@ -108,11 +118,11 @@ public class SubtitleHistoryTest {
         assertEquals(SubtitleHistory.MAX_LINES, h.sessionLines().size());
     }
 
-    /** "label:text" per row, "*" after labels that cannot be renamed. */
+    /** "label:text" per row. */
     private static java.util.List<String> rows(SubtitleHistory h) {
         java.util.List<String> out = new java.util.ArrayList<>();
         for (SubtitleHistory.Row r : h.rows()) {
-            out.add(r.label == null ? r.text : r.label.name + (r.renameable ? "" : "*") + ":" + r.text);
+            out.add(r.label == null ? r.text : r.label.name + ":" + r.text);
         }
         return out;
     }
@@ -133,46 +143,16 @@ public class SubtitleHistoryTest {
     @Test
     public void editingKeepsSpeakers() {
         SubtitleHistory h = new SubtitleHistory();
-        h.append("cũ", 5);
-        h.startSession();
         h.append("a", 1);
         h.append("b", 2);
         h.append("c", 1);
         h.append("mới", 2);
         h.replaceSession(Arrays.asList("a", "B", "c"), 1);
-        assertEquals(Arrays.asList("cũ", "Người 1:a", "Người 2:B", "Người 1:c", "Người 2:mới"), rows(h));
-        h.replaceSession(Arrays.asList("a", "c"), 2); // the old lines a, B become a, c
-        assertEquals(Arrays.asList("cũ", "Người 1:a", "Người 2:c", "Người 1:c", "Người 2:mới"), rows(h));
+        assertEquals(Arrays.asList("Người 1:a", "Người 2:B", "Người 1:c", "Người 2:mới"), rows(h));
+        h.replaceSession(Arrays.asList("a", "c"), 2);
+        assertEquals(Arrays.asList("Người 1:a", "Người 2:c", "Người 1:c", "Người 2:mới"), rows(h));
         h.replaceSession(Collections.<String>emptyList(), 1);
-        assertEquals(Arrays.asList("cũ", "mới"), rows(h)); // only one speaker is left
-    }
-
-    @Test
-    public void earlierSessionKeepsItsNamesAndCannotBeRenamed() {
-        SubtitleHistory h = new SubtitleHistory();
-        h.append("a", 1);
-        h.append("b", 2);
-        h.setSpeakerNames(Collections.singletonMap(1, "An"));
-        h.startSession();
-        h.append("c", 2);
-        assertEquals(Arrays.asList("An*:a", "Người 2*:b", "c"), rows(h));
-        h.setSpeakerNames(Collections.singletonMap(2, "Bình"));
-        assertEquals(Arrays.asList("An*:a", "Người 2*:b", "Bình:c"), rows(h));
-        h.setSpeakerNames(Collections.singletonMap(2, "Người 2"));
-        assertEquals("Người 2:c", rows(h).get(2)); // same name, but another session
-    }
-
-    @Test
-    public void clearedSpeakersStillCountButNotAcrossSessions() {
-        SubtitleHistory h = new SubtitleHistory();
-        h.append("a", 1);
-        h.append("b", 2);
-        h.clear();
-        h.append("c", 2);
-        assertEquals(Arrays.asList("Người 2:c"), rows(h));
-        h.startSession();
-        h.append("d", 1);
-        assertEquals(Arrays.asList("Người 2*:c", "d"), rows(h));
+        assertEquals(Arrays.asList("mới"), rows(h));
     }
 
     @Test
@@ -182,5 +162,22 @@ public class SubtitleHistoryTest {
         for (int i = 0; i < SubtitleHistory.MAX_LINES; i++) h.append("c" + i, 2);
         assertEquals("Người 2:c0", rows(h).get(0));
         assertEquals("c1", rows(h).get(1));
+    }
+
+    @Test
+    public void anotherFileKeepsOverlap() {
+        SubtitleHistory h = new SubtitleHistory();
+        h.append("một hai");
+        h.startSession();
+        assertTrue(h.recentRaw().contains("một hai"));
+    }
+
+    @Test
+    public void forgetOverlapEmptiesIt() {
+        SubtitleHistory h = new SubtitleHistory();
+        h.append("xin chào");
+        assertTrue(h.recentRaw().contains("xin chào"));
+        h.forgetOverlap();
+        assertTrue(h.recentRaw().isEmpty());
     }
 }

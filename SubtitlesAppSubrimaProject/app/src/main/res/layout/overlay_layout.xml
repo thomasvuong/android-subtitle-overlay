@@ -2,7 +2,7 @@
 <!--
     Subtitle overlay. Two modes, switched in SubtitleOverlayService:
     - COMPACT: header row (drag handle + "Xem lại") and the live line only.
-    - EXPANDED: header row ("Thu nhỏ" + "Xoá" + "Lưu", which opens the name row), scrolling history, then the live line.
+    - EXPANDED: header row + tools row (toggle, folder, new, off / copy, edit, save), scrolling history, then the live line.
     Only the header row is draggable (compact mode); buttons and the ScrollView get their own touches.
 -->
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
@@ -46,51 +46,35 @@
                 android:layout_weight="1" />
 
             <Button
+                android:id="@+id/overlay_btn_folder"
+                android:paddingHorizontal="8dp"
+                android:maxLines="1"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:minHeight="48dp"
+                android:minWidth="48dp"
+                android:textSize="22sp"
+                android:textAllCaps="false"
+                android:textColor="#FFFFFF"
+                android:backgroundTint="#333333"
+                android:contentDescription="@string/overlay_saved_files"
+                android:text="📁" />
+
+            <Button
                 android:id="@+id/overlay_btn_clear"
                 android:paddingHorizontal="8dp"
                 android:maxLines="1"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:minHeight="48dp"
-                android:minWidth="48dp"
-                android:textSize="18sp"
-                android:textAllCaps="false"
-                android:textColor="#FFFFFF"
-                android:backgroundTint="#333333"
-                android:visibility="gone"
-                android:text="@string/overlay_clear" />
-
-            <Button
-                android:id="@+id/overlay_btn_edit"
-                android:paddingHorizontal="8dp"
-                android:maxLines="1"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
                 android:layout_marginStart="6dp"
-                android:minHeight="48dp"
                 android:minWidth="48dp"
                 android:textSize="18sp"
                 android:textAllCaps="false"
                 android:textColor="#FFFFFF"
                 android:backgroundTint="#333333"
                 android:visibility="gone"
-                android:text="@string/overlay_edit" />
-
-            <Button
-                android:id="@+id/overlay_btn_save"
-                android:paddingHorizontal="8dp"
-                android:maxLines="1"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginStart="8dp"
-                android:minHeight="48dp"
-                android:minWidth="48dp"
-                android:textSize="18sp"
-                android:textAllCaps="false"
-                android:textColor="#FFFFFF"
-                android:backgroundTint="#333333"
-                android:visibility="gone"
-                android:text="@string/overlay_save" />
+                android:text="@string/overlay_new" />
 
             <Button
                 android:id="@+id/overlay_btn_off"
@@ -106,6 +90,61 @@
                 android:textColor="#FFFFFF"
                 android:backgroundTint="#B71C1C"
                 android:text="@string/overlay_off" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:id="@+id/overlay_tools"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal"
+            android:visibility="gone">
+
+            <Button
+                android:id="@+id/overlay_btn_copy"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:minHeight="48dp"
+                android:minWidth="0dp"
+                android:paddingHorizontal="2dp"
+                android:maxLines="1"
+                android:textSize="16sp"
+                android:textAllCaps="false"
+                android:textColor="#FFFFFF"
+                android:backgroundTint="#333333"
+                android:text="@string/overlay_copy_all" />
+
+            <Button
+                android:id="@+id/overlay_btn_edit"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:layout_marginStart="6dp"
+                android:minHeight="48dp"
+                android:minWidth="0dp"
+                android:paddingHorizontal="2dp"
+                android:maxLines="1"
+                android:textSize="16sp"
+                android:textAllCaps="false"
+                android:textColor="#FFFFFF"
+                android:backgroundTint="#333333"
+                android:text="@string/overlay_edit" />
+
+            <Button
+                android:id="@+id/overlay_btn_save"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:layout_marginStart="6dp"
+                android:minHeight="48dp"
+                android:minWidth="0dp"
+                android:paddingHorizontal="2dp"
+                android:maxLines="1"
+                android:textSize="16sp"
+                android:textAllCaps="false"
+                android:textColor="#FFFFFF"
+                android:backgroundTint="#333333"
+                android:text="@string/overlay_save" />
         </LinearLayout>
 
         <!-- Says which speaker the row below renames; hidden when it names the session. -->

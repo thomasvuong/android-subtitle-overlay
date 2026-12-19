@@ -21,12 +21,16 @@ import java.util.function.LongSupplier;
 public final class TranscriptRecorder {
 
     private static final String TAG = "TranscriptRecorder";
+    /** After a silence this long the next sentence belongs to another conversation. */
+    static final long NEW_FILE_AFTER_MILLIS = 10 * 60 * 1000L;
 
     /** Receives problems; the Android implementation logs and shows a Toast. */
     interface Sink {
         void onError(IOException e);
 
         void onIgnored(String reason);
+
+        void onSaved(TranscriptStore.Session session);
     }
 
     private static volatile TranscriptRecorder instance;
@@ -43,6 +47,7 @@ public final class TranscriptRecorder {
     /// Speaker names of the running session; kept in memory since every caption redraw needs them
     private Map<Integer, String> speakerNames = new TreeMap<>();
     private boolean errorReported;
+    private long lastSentenceMillis;
 
     TranscriptRecorder(TranscriptStore store, Sink sink, LongSupplier clock) {
         this.store = store;
@@ -80,6 +85,7 @@ public final class TranscriptRecorder {
     }
 
     public synchronized void finish() {
+        if (active) announceSaved();
         active = false;
         currentId = null;
         pendingName = "";
@@ -96,12 +102,15 @@ public final class TranscriptRecorder {
             sink.onIgnored("sentence outside a session");
             return;
         }
+        long now = clock.getAsLong();
+        if (currentId != null && now - lastSentenceMillis >= NEW_FILE_AFTER_MILLIS) startNew();
+        lastSentenceMillis = now;
         try {
             if (currentId == null) {
                 currentId = store.create(startMillis);
                 applyPendingNames(currentId);
             }
-            store.append(currentId, clock.getAsLong(), text, speaker);
+            store.append(currentId, now, text, speaker);
         } catch (IOException e) {
             if (!errorReported) {
                 errorReported = true;
@@ -124,6 +133,7 @@ public final class TranscriptRecorder {
     public synchronized void addTyped(java.util.List<String> lines) throws IOException {
         if (lines.isEmpty()) return;
         long now = clock.getAsLong();
+        lastSentenceMillis = now;
         String id = currentId;
         if (id == null) {
             id = store.create(active ? startMillis : now);
@@ -194,6 +204,27 @@ public final class TranscriptRecorder {
         }
     }
 
+    /**
+     * Closes the running file; the next sentence opens a new one while listening goes on. Speaker
+     * names stay, since the speaker numbers still mean the same people.
+     */
+    public synchronized void startNew() {
+        if (!active || currentId == null) return;
+        announceSaved();
+        sessionNumber++;
+        startMillis = clock.getAsLong();
+        currentId = null;
+        pendingName = "";
+        errorReported = false;
+    }
+
+    private void announceSaved() {
+        if (currentId != null) {
+            TranscriptStore.Session s = store.get(currentId);
+            if (s != null && s.lineCount > 0) sink.onSaved(s);
+        }
+    }
+
     private static final class AndroidSink implements Sink {
         private final Context app;
         private final Handler main = new Handler(Looper.getMainLooper());
@@ -212,6 +243,13 @@ public final class TranscriptRecorder {
         @Override
         public void onIgnored(String reason) {
             Log.w(TAG, "Ignored: " + reason);
+        }
+
+        @Override
+        public void onSaved(TranscriptStore.Session session) {
+            main.post(() -> Toast.makeText(app,
+                    "Đã tự lưu: " + session.displayName() + " (" + session.lineCount + " câu)",
+                    Toast.LENGTH_LONG).show());
         }
     }
 }

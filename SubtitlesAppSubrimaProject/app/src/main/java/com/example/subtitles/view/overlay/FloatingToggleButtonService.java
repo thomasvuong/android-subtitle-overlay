@@ -228,6 +228,8 @@ public class FloatingToggleButtonService extends Service {
         SwitchCompat toggle = floatingButton.findViewById(R.id.toggleSwitch);
         toggleSwitch = toggle;
         floatingButton.findViewById(R.id.closeApp).setOnClickListener(v -> quitApp());
+        floatingButton.findViewById(R.id.openSaved)
+                .setOnClickListener(v -> SubtitleOverlayService.openSaved(this));
         toggle.setChecked(subtitlesOn);
         toggle.setOnCheckedChangeListener((btn, isChecked) -> {
             subtitlesOn = isChecked;

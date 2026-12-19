@@ -6,6 +6,8 @@ import android.app.NotificationManager;
 import android.app.Service;
 import android.content.BroadcastReceiver;
 import android.content.Context;
+import android.content.ClipData;
+import android.content.ClipboardManager;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.graphics.PixelFormat;
@@ -26,6 +28,7 @@ import android.view.inputmethod.InputMethodManager;
 import android.widget.EditText;
 import android.widget.Toast;
 import java.io.IOException;
+import java.util.ArrayList;
 import java.util.function.Consumer;
 import com.example.subtitles.model.transcript.SpeakerLabels;
 import com.example.subtitles.model.transcript.TranscriptRecorder;
@@ -83,10 +86,12 @@ public class SubtitleOverlayService extends Service {
     private Button btnOff;
     private Button btnSave;
     private Button btnEdit;
+    private View toolsRow;
     private View nameRow;
     private EditText nameInput;
     private TextView nameTitle;
     private boolean nameRowOpen = false;
+    private String nameInitial;
     // Speakers the open name row renames; null when it names the session
     private java.util.Set<Integer> namedSpeakers;
     private int originalFlags;
@@ -106,6 +111,11 @@ public class SubtitleOverlayService extends Service {
     private final SubtitleHistory history = new SubtitleHistory();
     private boolean expanded = false;
     private String liveText = "";
+    /// Where each sentence starts in the history text, to find the one that is pressed
+    private final java.util.List<Integer> rowStarts = new ArrayList<>();
+    private float touchX;
+    private float touchY;
+    private static int suspendCount;
     private int compactY;
     private int basePaddingPx;
     private static final int EXPANDED_BOTTOM_RESERVE_DP = 150;
@@ -207,14 +217,67 @@ public class SubtitleOverlayService extends Service {
         }
     }
 
+    /** Main thread. Hides the window while a reading screen is in front; captions are still saved. */
+    public static void suspend() {
+        suspendCount++;
+        if (instance != null) instance.updateAttached();
+    }
+
+    /** Main thread. Undoes one {@link #suspend()}. */
+    public static void resume() {
+        suspendCount = Math.max(0, suspendCount - 1);
+        if (instance != null) instance.updateAttached();
+    }
+
+    private void updateAttached() {
+        boolean attached = overlayVisible && suspendCount == 0;
+        if (attached && overlayView.getParent() == null) {
+            windowManager.addView(overlayView, params);
+            catchUp();
+        } else if (!attached && overlayView.getParent() != null) {
+            windowManager.removeViewImmediate(overlayView);
+        }
+    }
+
+    /** True while a reading screen is in front. */
+    public static boolean isSuspended() {
+        return suspendCount > 0;
+    }
+
+    /** Opens the saved files on top of whatever app is in front. */
+    public static void openSaved(Context c) {
+        Intent i = new Intent(c, com.example.subtitles.view.screens.TranscriptListActivity.class);
+        i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        c.startActivity(i);
+    }
+
+    private void copyAll() {
+        syncSession();
+        if (history.lines().isEmpty()) {
+            Toast.makeText(this, R.string.overlay_nothing_to_copy, Toast.LENGTH_SHORT).show();
+            return;
+        }
+        StringBuilder sb = new StringBuilder();
+        for (SubtitleHistory.Row row : history.rows()) {
+            if (sb.length() > 0) sb.append("\n\n");
+            if (row.label != null) sb.append(row.label.name).append(":\n");
+            sb.append(row.text);
+        }
+        ClipboardManager cm = getSystemService(ClipboardManager.class);
+        cm.setPrimaryClip(ClipData.newPlainText("subtitles", sb.toString()));
+        Toast.makeText(this, R.string.overlay_copied_all, Toast.LENGTH_SHORT).show();
+    }
+
     /** @param onLabelTap called with the tapped speaker; null makes plain labels */
     private SpannableStringBuilder buildCaptions(Consumer<SpeakerLabels.Label> onLabelTap) {
         syncSession();
+        if (onLabelTap != null) rowStarts.clear();
         SpannableStringBuilder sb = new SpannableStringBuilder();
         for (SubtitleHistory.Row row : history.rows()) {
             if (sb.length() > 0) sb.append("\n\n");
+            if (onLabelTap != null) rowStarts.add(sb.length());
             if (row.label != null) {
-                SpeakerLabelSpan.append(sb, row.label, row.renameable ? onLabelTap : null);
+                SpeakerLabelSpan.append(sb, row.label, onLabelTap);
             }
             int from = sb.length();
             sb.append(row.text);
@@ -298,16 +361,15 @@ public class SubtitleOverlayService extends Service {
             overlayRoot.setPadding(basePaddingPx, basePaddingPx + statusBarHeight(),
                     basePaddingPx, basePaddingPx);
             historyScroll.setVisibility(View.VISIBLE);
+            toolsRow.setVisibility(View.VISIBLE);
             btnClear.setVisibility(View.VISIBLE);
-            btnSave.setVisibility(View.VISIBLE);
-            btnEdit.setVisibility(View.VISIBLE);
             btnToggle.setText(R.string.overlay_collapse);
             overlayText.setTypeface(Typeface.DEFAULT_BOLD);
             overlayText.setMaxLines(Integer.MAX_VALUE);
             refreshHistory();
             historyScroll.post(() -> historyScroll.fullScroll(View.FOCUS_DOWN));
         } else {
-            closeNameRow();
+            keepTypedName();
             commitEdit();
             endEdit();
             expanded = false;
@@ -318,9 +380,8 @@ public class SubtitleOverlayService extends Service {
             params.y = compactY;
             overlayRoot.setPadding(basePaddingPx, basePaddingPx, basePaddingPx, basePaddingPx);
             historyScroll.setVisibility(View.GONE);
+            toolsRow.setVisibility(View.GONE);
             btnClear.setVisibility(View.GONE);
-            btnSave.setVisibility(View.GONE);
-            btnEdit.setVisibility(View.GONE);
             btnToggle.setText(R.string.overlay_expand);
             overlayText.setTypeface(Typeface.DEFAULT);
             overlayText.setMaxLines(4);
@@ -362,6 +423,7 @@ public class SubtitleOverlayService extends Service {
     private void openNameRow(java.util.Set<Integer> speakers, String title, String hint,
                              String value, int maxLength) {
         if (editing || !expanded) return;
+        nameInitial = value;
         // Already open for something else: keep the focus, whose original state is stored already
         if (!nameRowOpen) takeKeyboardFocus();
         nameRowOpen = true;
@@ -411,19 +473,35 @@ public class SubtitleOverlayService extends Service {
         params.softInputMode = originalSoftInputMode;
     }
 
-    /** A new recording session started: lines still on screen belong to an earlier saved file. */
+    /** Another file was started: the window shows only what belongs to the running one. */
     private void syncSession() {
         TranscriptRecorder recorder = TranscriptRecorder.getInstance(this);
         int current = recorder.sessionNumber();
         if (current != shownSession) {
             shownSession = current;
+            if (editing) { // the edit belongs to the file that just ended
+                commitEdit();
+                endEdit();
+            }
             history.startSession();
             if (namedSpeakers != null) closeNameRow(); // those numbers mean other people now
         }
         history.setSpeakerNames(recorder.speakerNames());
     }
 
+    /** Closing the window must not lose a name that was typed but not confirmed. */
+    private void keepTypedName() {
+        if (nameRowOpen && !nameInput.getText().toString().trim().equals(nameInitial.trim())) {
+            commitName();
+        }
+        closeNameRow();
+    }
+
     private void openEditor() {
+        openEditor(-1);
+    }
+
+    private void openEditor(int selected) {
         if (editing || !expanded) return;
         closeNameRow();
         syncSession();
@@ -434,10 +512,11 @@ public class SubtitleOverlayService extends Service {
         takeKeyboardFocus();
         applyExpandedGeometry();
         headerRow.setVisibility(View.GONE);
+        toolsRow.setVisibility(View.GONE);
         historyScroll.setVisibility(View.GONE);
         overlayText.setLines(2); // fixed height, so the text being edited does not jump
         overlayText.setTextColor(LIVE_COLOR);
-        editor.open(editOriginal);
+        editor.open(editOriginal, selected);
         renderLive();
         pushLayout();
     }
@@ -474,6 +553,7 @@ public class SubtitleOverlayService extends Service {
         releaseKeyboardFocus();
         editor.close();
         headerRow.setVisibility(View.VISIBLE);
+        if (expanded) toolsRow.setVisibility(View.VISIBLE);
         historyScroll.setVisibility(View.VISIBLE);
         overlayText.setTextColor(0xFFFFFFFF);
         overlayText.setMinLines(0);
@@ -624,15 +704,13 @@ public class SubtitleOverlayService extends Service {
         overlayVisible = visible;
         try {
             if (visible) {
-                if (overlayView.getParent() == null) {
-                    windowManager.addView(overlayView, params);
-                }
-                setExpanded(true); // default: full-screen history view
+                liveText = "";
+                history.forgetOverlap();
+                setExpanded(true);
+                updateAttached();
             } else {
-                setExpanded(false); // turning off minimises the dialog
-                if (overlayView.getParent() != null) {
-                    windowManager.removeViewImmediate(overlayView);
-                }
+                setExpanded(false);
+                updateAttached();
             }
         } catch (IllegalArgumentException e) {
             Log.w(TAG, "Overlay view state changed unexpectedly", e);
@@ -663,6 +741,7 @@ public class SubtitleOverlayService extends Service {
         btnSave = overlayView.findViewById(R.id.overlay_btn_save);
         btnEdit = overlayView.findViewById(R.id.overlay_btn_edit);
         btnEdit.setOnClickListener(v -> openEditor());
+        toolsRow = overlayView.findViewById(R.id.overlay_tools);
         editor = new CaptionEditor(overlayView, () -> {
             if (commitEdit()) endEdit();
         }, this::endEdit);
@@ -678,7 +757,7 @@ public class SubtitleOverlayService extends Service {
         historyText.setFocusable(false);
         basePaddingPx = overlayRoot.getPaddingLeft();
         btnOff.setOnClickListener(v -> {
-            closeNameRow();
+            keepTypedName();
             FloatingToggleButtonService.turnOff();
         });
         btnSave.setOnClickListener(v -> {
@@ -695,9 +774,32 @@ public class SubtitleOverlayService extends Service {
         });
         btnToggle.setOnClickListener(v -> setExpanded(!expanded));
         btnClear.setOnClickListener(v -> {
-            history.clear();
+            TranscriptRecorder.getInstance(this).startNew();
             refreshHistory();
             renderLive();
+        });
+        overlayView.findViewById(R.id.overlay_btn_folder).setOnClickListener(v -> openSaved(this));
+        overlayView.findViewById(R.id.overlay_btn_copy).setOnClickListener(v -> copyAll());
+        historyText.setOnTouchListener((v, event) -> {
+            if (event.getAction() == MotionEvent.ACTION_DOWN) {
+                touchX = event.getX();
+                touchY = event.getY();
+            }
+            return false;
+        });
+        historyText.setOnLongClickListener(v -> {
+            int offset = historyText.getOffsetForPosition(touchX, touchY);
+            java.util.List<String> lines = history.sessionLines();
+            if (lines.isEmpty()) return false;
+            int index = -1;
+            for (int i = 0; i < rowStarts.size(); i++) {
+                if (rowStarts.get(i) <= offset) index = i;
+                else break;
+            }
+            if (index >= lines.size()) index = lines.size() - 1;
+            if (index < 0) index = 0;
+            openEditor(index);
+            return true;
         });
         String defaultText = getString(R.string.subtitle);
         overlayText.setText(defaultText);
@@ -782,11 +884,11 @@ public class SubtitleOverlayService extends Service {
     public void onDestroy() {
         super.onDestroy();
         unregisterReceiver(screenOnReceiver);
-        closeNameRow();
+        keepTypedName();
         commitEdit();
         endEdit();
         handler.removeCallbacksAndMessages(null);
-        if (overlayVisible && overlayView.getParent() != null) {
+        if (overlayView.getParent() != null) {
             try {
                 windowManager.removeViewImmediate(overlayView);
             } catch (IllegalArgumentException e) {

@@ -27,8 +27,12 @@
     <string name="overlay_collapse">✕ Thu nhỏ</string>
     <string name="overlay_clear">Xoá</string>
     <string name="overlay_off">Tắt</string>
-    <string name="overlay_save">Lưu</string>
-    <string name="overlay_edit">Sửa</string>
+    <string name="overlay_save">Đặt tên</string>
+    <string name="overlay_new">＋ Bản mới</string>
+    <string name="overlay_copy_all">Chép hết</string>
+    <string name="overlay_saved_files">Bản đã lưu</string>
+    <string name="overlay_nothing_to_copy">Chưa có câu nào để chép</string>
+    <string name="overlay_edit">Chọn / Sửa</string>
     <string name="overlay_edit_done">Xong</string>
     <string name="overlay_edit_all">Chọn hết</string>
     <string name="overlay_edit_copy">Sao chép</string>

@@ -22,15 +22,10 @@ public class SubtitleHistory {
     private static final class Item {
         final String text;
         final int speaker;
-        final int session;
-        /// Label of a line from an earlier session, fixed when that session ended; may be null
-        final SpeakerLabels.Label oldLabel;
 
-        Item(String text, int speaker, int session, SpeakerLabels.Label oldLabel) {
+        Item(String text, int speaker) {
             this.text = text;
             this.speaker = speaker;
-            this.session = session;
-            this.oldLabel = oldLabel;
         }
     }
 
@@ -38,25 +33,19 @@ public class SubtitleHistory {
     public static final class Row {
         public final String text;
         public final SpeakerLabels.Label label;
-        /** False for earlier sessions: their speaker numbers mean other people now. */
-        public final boolean renameable;
 
-        Row(String text, SpeakerLabels.Label label, boolean renameable) {
+        Row(String text, SpeakerLabels.Label label) {
             this.text = text;
             this.label = label;
-            this.renameable = renameable;
         }
     }
 
     private final LinkedList<Item> items = new LinkedList<>();
-    private int session = 0;
     private Map<Integer, String> speakerNames = new TreeMap<>();
-    /// Speakers of this session whose lines left the screen (cleared, or past the cap)
+    /// Speakers whose lines left the screen (past the cap)
     private final Set<Integer> goneSpeakers = new HashSet<>();
     /// Last sentences exactly as recognized: live text overlaps these even after the user edits them
     private final LinkedList<String> recentRaw = new LinkedList<>();
-    /// How many of the newest items belong to the running session
-    private int sessionSize = 0;
 
     /** Appends a sentence; blank input is ignored; oldest lines are dropped past the cap. */
     public void append(String sentence) {
@@ -68,8 +57,7 @@ public class SubtitleHistory {
         if (sentence == null) return;
         String s = sentence.trim();
         if (s.isEmpty()) return;
-        items.addLast(new Item(s, speaker, session, null));
-        sessionSize++;
+        items.addLast(new Item(s, speaker));
         recentRaw.addLast(s);
         while (recentRaw.size() > OVERLAP_LINES) recentRaw.removeFirst();
         trim();
@@ -78,31 +66,23 @@ public class SubtitleHistory {
     private void trim() {
         while (items.size() > MAX_LINES) {
             Item gone = items.removeFirst();
-            if (gone.session == session) goneSpeakers.add(gone.speaker);
+            goneSpeakers.add(gone.speaker);
         }
-        sessionSize = Math.min(sessionSize, items.size());
     }
 
-    public void clear() {
-        goneSpeakers.addAll(sessionSpeakers());
-        items.clear();
-        recentRaw.clear();
-        sessionSize = 0;
-    }
-
-    /** Lines already shown stay on screen but no longer belong to the running session. */
+    /**
+     * Another file was started: its window begins empty. The recognizer may go on, and its live text
+     * still repeats the last words, so {@link #recentRaw} stays until {@link #forgetOverlap}.
+     */
     public void startSession() {
-        boolean labelled = labelsNeeded();
-        List<Item> ended = new ArrayList<>(sessionItems());
-        for (int i = 0; i < ended.size(); i++) items.removeLast();
-        for (Item it : ended) {
-            items.addLast(new Item(it.text, it.speaker, it.session,
-                    labelled ? SpeakerLabels.of(it.speaker, speakerNames) : null));
-        }
-        session++;
-        sessionSize = 0;
+        items.clear();
         speakerNames = new TreeMap<>();
         goneSpeakers.clear();
+    }
+
+    /** Recognition restarted: the raw overlap buffer is no longer valid. */
+    public void forgetOverlap() {
+        recentRaw.clear();
     }
 
     /** Names given to speakers of the running session. */
@@ -113,16 +93,12 @@ public class SubtitleHistory {
     /** Every speaker of the running session so far, as in its saved file. */
     public Set<Integer> sessionSpeakers() {
         Set<Integer> out = new HashSet<>(goneSpeakers);
-        for (Item it : sessionItems()) out.add(it.speaker);
+        for (Item it : items) out.add(it.speaker);
         return out;
     }
 
     private boolean labelsNeeded() {
         return SpeakerLabels.needed(sessionSpeakers(), speakerNames);
-    }
-
-    private List<Item> sessionItems() {
-        return items.subList(items.size() - sessionSize, items.size());
     }
 
     private static List<String> texts(List<Item> list) {
@@ -131,26 +107,22 @@ public class SubtitleHistory {
         return out;
     }
 
-    /** All lines with the labels to show; a new session always starts with its own label. */
+    /** All lines with the labels to show. */
     public List<Row> rows() {
         boolean labelled = labelsNeeded();
         List<Row> out = new ArrayList<>();
         SpeakerLabels.Label previous = null;
-        int previousSession = -1;
         for (Item it : items) {
-            boolean running = it.session == session;
-            SpeakerLabels.Label label = !running ? it.oldLabel
-                    : labelled ? SpeakerLabels.of(it.speaker, speakerNames) : null;
-            boolean show = SpeakerLabels.changes(it.session == previousSession ? previous : null, label);
-            out.add(new Row(it.text, show ? label : null, running));
+            SpeakerLabels.Label label = labelled ? SpeakerLabels.of(it.speaker, speakerNames) : null;
+            boolean show = SpeakerLabels.changes(previous, label);
+            out.add(new Row(it.text, show ? label : null));
             previous = label;
-            previousSession = it.session;
         }
         return out;
     }
 
     public List<String> sessionLines() {
-        return texts(sessionItems());
+        return lines();
     }
 
     public List<String> recentRaw() {
@@ -159,18 +131,17 @@ public class SubtitleHistory {
 
     /** Replaces the session's lines with {@code edited}, keeping the newest {@code added} ones. */
     public void replaceSession(List<String> edited, int added) {
-        List<Item> current = new ArrayList<>(sessionItems());
+        List<Item> current = new ArrayList<>(items);
         int split = current.size() - Math.min(added, current.size());
         List<Item> old = current.subList(0, split);
         List<Item> kept = current.subList(split, current.size());
-        for (int i = 0; i < current.size(); i++) items.removeLast();
+        items.clear();
         int[] sources = EditMapping.sources(texts(old), edited);
         for (int i = 0; i < sources.length; i++) {
             int speaker = sources[i] < 0 ? 0 : old.get(sources[i]).speaker;
-            items.addLast(new Item(edited.get(i), speaker, session, null));
+            items.addLast(new Item(edited.get(i), speaker));
         }
         items.addAll(kept);
-        sessionSize = edited.size() + kept.size();
         trim();
     }
 

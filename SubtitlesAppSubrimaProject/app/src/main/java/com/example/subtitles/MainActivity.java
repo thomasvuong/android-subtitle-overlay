@@ -652,8 +652,9 @@ public class MainActivity extends AppCompatActivity {
 
     @Override
     protected void onStop() {
-        // Switching the screen off and on is not opening the app: "Tắt" must stay off.
-        if (!getSystemService(PowerManager.class).isInteractive()) autoStartGate.markChildLaunch();
+        // Neither the screen going off nor a look at the saved files is leaving: "Tắt" must stay off.
+        if (!getSystemService(PowerManager.class).isInteractive()
+                || SubtitleOverlayService.isSuspended()) autoStartGate.markChildLaunch();
         autoStartGate.onStop();
         unregisterReceiver(lockStateReceiver);
         SubtitleOverlayService.setLockScreenMirror(null);
