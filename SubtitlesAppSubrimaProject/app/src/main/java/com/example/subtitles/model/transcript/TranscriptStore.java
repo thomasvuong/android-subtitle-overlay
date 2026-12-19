@@ -14,19 +14,25 @@ import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
+import java.util.TreeMap;
 import java.util.regex.Pattern;
 
 /**
  * Plain-file storage of subtitle sessions: {@code <id>.txt} holds one line per sentence
- * ({@code epochMillis TAB text}), {@code <id>.name} optionally holds a user-chosen name.
+ * ({@code epochMillis TAB text}, then {@code TAB speaker} when the speaker is known),
+ * {@code <id>.name} optionally holds a user-chosen name and {@code <id>.speakers} the names given
+ * to speakers ({@code number TAB name}).
  * Each append opens and closes the file so a killed app loses nothing already written.
  */
 public final class TranscriptStore {
 
     public static final int MAX_NAME_LENGTH = 80;
+    public static final int MAX_SPEAKER_NAME_LENGTH = 40;
 
     private static final Pattern ID_PATTERN =
             Pattern.compile("\\d{4}-\\d{2}-\\d{2}_\\d{2}-\\d{2}-\\d{2}(-\\d+)?");
@@ -70,10 +76,13 @@ public final class TranscriptStore {
     public static final class Line {
         public final long millis;
         public final String text;
+        /** 1, 2, ... within the session; 0 when unknown (also in files of older versions). */
+        public final int speaker;
 
-        Line(long millis, String text) {
+        Line(long millis, String text, int speaker) {
             this.millis = millis;
             this.text = text;
+            this.speaker = speaker;
         }
     }
 
@@ -101,9 +110,14 @@ public final class TranscriptStore {
     }
 
     public synchronized void append(String id, long millis, String text) throws IOException {
+        append(id, millis, text, 0);
+    }
+
+    public synchronized void append(String id, long millis, String text, int speaker)
+            throws IOException {
         checkId(id);
         ensureDir();
-        String line = millis + "\t" + sanitizeText(text) + "\n";
+        String line = format(new Line(millis, sanitizeText(text), speaker));
         try (FileOutputStream out = new FileOutputStream(txt(id), true)) {
             out.write(line.getBytes(StandardCharsets.UTF_8));
         }
@@ -132,29 +146,96 @@ public final class TranscriptStore {
         out.addAll(lines.subList(end, lines.size()));
 
         StringBuilder sb = new StringBuilder();
-        for (Line l : out) sb.append(l.millis).append('\t').append(l.text).append('\n');
-        File tmp = new File(dir, id + ".tmp");
-        try (FileOutputStream os = new FileOutputStream(tmp, false)) {
-            os.write(sb.toString().getBytes(StandardCharsets.UTF_8));
-        }
-        if (!tmp.renameTo(txt(id))) throw new IOException("Cannot replace session");
+        for (Line l : out) sb.append(format(l));
+        replaceFile(txt(id), new File(dir, id + ".tmp"), sb.toString());
     }
 
-    /** Untouched sentences keep their time; changed ones take the time of the line they replace. */
+    /** Writes a temporary file first, so a killed app leaves either the old or the new content. */
+    private static void replaceFile(File target, File tmp, String content) throws IOException {
+        try (FileOutputStream os = new FileOutputStream(tmp, false)) {
+            os.write(content.getBytes(StandardCharsets.UTF_8));
+        }
+        if (!tmp.renameTo(target)) throw new IOException("Cannot replace " + target.getName());
+    }
+
+    private static String format(Line l) {
+        return l.millis + "\t" + l.text + (l.speaker > 0 ? "\t" + l.speaker : "") + "\n";
+    }
+
+    /** Untouched sentences keep time and speaker; changed ones take those of the line they replace. */
     private static List<Line> withTimes(List<Line> old, List<String> edited, long fallback) {
-        int limit = Math.min(old.size(), edited.size());
-        int head = 0;
-        while (head < limit && old.get(head).text.trim().equals(edited.get(head))) head++;
-        int tail = 0;
-        while (tail < limit - head && old.get(old.size() - 1 - tail).text.trim()
-                .equals(edited.get(edited.size() - 1 - tail))) tail++;
+        List<String> oldTexts = new ArrayList<>();
+        for (Line l : old) oldTexts.add(l.text.trim());
+        int[] sources = EditMapping.sources(oldTexts, edited);
         List<Line> out = new ArrayList<>();
         for (int i = 0; i < edited.size(); i++) {
-            int from = i >= edited.size() - tail ? old.size() - (edited.size() - i)
-                    : Math.min(i, old.size() - tail - 1);
-            long time = from >= 0 ? old.get(from).millis
-                    : old.isEmpty() ? fallback : old.get(0).millis;
-            out.add(new Line(time, sanitizeText(edited.get(i))));
+            String text = sanitizeText(edited.get(i));
+            Line from = sources[i] < 0 ? null : old.get(sources[i]);
+            out.add(from == null ? new Line(fallback, text, 0)
+                    : new Line(from.millis, text, from.speaker));
+        }
+        return out;
+    }
+
+    /** Names given to speakers of the session; speakers without one are not in the map. */
+    public synchronized Map<Integer, String> speakerNames(String id) {
+        checkId(id);
+        try {
+            return readSpeakerNames(id);
+        } catch (IOException e) {
+            return new TreeMap<>(); // the text stays readable with default names
+        }
+    }
+
+    /** Names one speaker; a blank name brings the default back. */
+    public synchronized void setSpeakerName(String id, int number, String name) throws IOException {
+        setSpeakerNames(id, Collections.singleton(number), name);
+    }
+
+    /** Gives several speakers the same name in one write. */
+    public synchronized void setSpeakerNames(String id, Collection<Integer> numbers, String name)
+            throws IOException {
+        checkId(id);
+        if (!txt(id).isFile()) throw new FileNotFoundException("No such session: " + id);
+        // Read strictly: after a failed read, writing would wipe the other names
+        Map<Integer, String> names = withSpeakerNames(readSpeakerNames(id), numbers, name);
+        File sidecar = speakersFile(id);
+        if (names.isEmpty()) {
+            if (sidecar.exists() && !sidecar.delete()) throw new IOException("Cannot clear names");
+            return;
+        }
+        StringBuilder sb = new StringBuilder();
+        for (Map.Entry<Integer, String> e : names.entrySet()) {
+            sb.append(e.getKey()).append('\t').append(e.getValue()).append('\n');
+        }
+        replaceFile(sidecar, new File(dir, id + ".speakers.tmp"), sb.toString());
+    }
+
+    /** Copy of {@code names} with the given speakers renamed (blank = default name again). */
+    static Map<Integer, String> withSpeakerNames(Map<Integer, String> names,
+                                                 Collection<Integer> numbers, String name) {
+        String clean = sanitizeSpeakerName(name);
+        Map<Integer, String> out = new TreeMap<>(names);
+        for (int number : numbers) {
+            if (number <= 0) throw new IllegalArgumentException("Bad speaker number");
+            if (clean.isEmpty()) out.remove(number);
+            else out.put(number, clean);
+        }
+        return out;
+    }
+
+    private Map<Integer, String> readSpeakerNames(String id) throws IOException {
+        Map<Integer, String> out = new TreeMap<>();
+        File f = speakersFile(id);
+        if (!f.isFile()) return out;
+        try (BufferedReader r = reader(f)) {
+            String raw;
+            while ((raw = r.readLine()) != null) {
+                int tab = raw.indexOf('\t');
+                int number = tab < 0 ? -1 : parseSpeaker(raw.substring(0, tab));
+                String name = sanitizeSpeakerName(raw.substring(tab + 1));
+                if (number > 0 && !name.isEmpty()) out.put(number, name);
+            }
         }
         return out;
     }
@@ -178,6 +259,8 @@ public final class TranscriptStore {
         checkId(id);
         File sidecar = nameFile(id);
         if (sidecar.exists() && !sidecar.delete()) throw new IOException("Cannot delete name");
+        File speakers = speakersFile(id);
+        if (speakers.exists() && !speakers.delete()) throw new IOException("Cannot delete names");
         File file = txt(id);
         if (file.exists() && !file.delete()) throw new IOException("Cannot delete session");
     }
@@ -232,10 +315,18 @@ public final class TranscriptStore {
     }
 
     public static String sanitizeName(String name) {
+        return sanitize(name, MAX_NAME_LENGTH);
+    }
+
+    public static String sanitizeSpeakerName(String name) {
+        return sanitize(name, MAX_SPEAKER_NAME_LENGTH);
+    }
+
+    private static String sanitize(String name, int max) {
         if (name == null) return "";
         String s = name.replaceAll("[\\r\\n\\t]+", " ").trim();
-        if (s.length() > MAX_NAME_LENGTH) {
-            int cut = MAX_NAME_LENGTH;
+        if (s.length() > max) {
+            int cut = max;
             if (Character.isHighSurrogate(s.charAt(cut - 1))) cut--;
             s = s.substring(0, cut).trim();
         }
@@ -290,10 +381,22 @@ public final class TranscriptStore {
         try {
             long millis = Long.parseLong(raw.substring(0, tab));
             String text = raw.substring(tab + 1);
-            return text.trim().isEmpty() ? null : new Line(millis, text);
+            int speaker = 0;
+            // Texts are stored without tabs, so a second tab can only start the speaker column
+            int second = text.lastIndexOf('\t');
+            if (second >= 0 && parseSpeaker(text.substring(second + 1)) >= 0) {
+                speaker = parseSpeaker(text.substring(second + 1));
+                text = text.substring(0, second);
+            }
+            return text.trim().isEmpty() ? null : new Line(millis, text, speaker);
         } catch (NumberFormatException e) {
             return null;
         }
+    }
+
+    /** -1 when {@code s} is not a speaker number. */
+    private static int parseSpeaker(String s) {
+        return s.matches("[0-9]{1,4}") ? Integer.parseInt(s) : -1;
     }
 
     private static BufferedReader reader(File f) throws IOException {
@@ -313,5 +416,9 @@ public final class TranscriptStore {
 
     private File nameFile(String id) {
         return new File(dir, id + ".name");
+    }
+
+    private File speakersFile(String id) {
+        return new File(dir, id + ".speakers");
     }
 }

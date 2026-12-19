@@ -27,10 +27,16 @@ import android.widget.EditText;
 import android.widget.Toast;
 import java.io.IOException;
 import java.util.function.Consumer;
+import com.example.subtitles.model.transcript.SpeakerLabels;
 import com.example.subtitles.model.transcript.TranscriptRecorder;
+import com.example.subtitles.model.transcript.TranscriptStore;
+import com.example.subtitles.view.SpeakerLabelSpan;
+import android.graphics.Color;
 import android.graphics.Typeface;
+import android.text.InputFilter;
 import android.text.SpannableStringBuilder;
 import android.text.Spanned;
+import android.text.method.LinkMovementMethod;
 import android.text.style.ForegroundColorSpan;
 import android.text.style.StyleSpan;
 import android.widget.Button;
@@ -79,7 +85,10 @@ public class SubtitleOverlayService extends Service {
     private Button btnEdit;
     private View nameRow;
     private EditText nameInput;
+    private TextView nameTitle;
     private boolean nameRowOpen = false;
+    // Speakers the open name row renames; null when it names the session
+    private java.util.Set<Integer> namedSpeakers;
     private int originalFlags;
     private int originalSoftInputMode;
     // Editing the running session's sentences; recognition goes on meanwhile
@@ -149,17 +158,22 @@ public class SubtitleOverlayService extends Service {
      * Appends a finalized sentence to the on-screen history (no-op when service is not running).
      */
     public static void appendHistory(String sentence) {
+        appendHistory(sentence, 0);
+    }
+
+    /** @param speaker number within the running session, 0 when unknown */
+    public static void appendHistory(String sentence, int speaker) {
         if (sentence == null || sentence.trim().isEmpty()) return;
         final SubtitleOverlayService svc = instance;
         if (svc == null) return;
         // Run in step with the saved file when already on the main thread: editing relies on it
-        if (Looper.myLooper() == Looper.getMainLooper()) svc.addHistory(sentence);
-        else svc.handler.post(() -> svc.addHistory(sentence));
+        if (Looper.myLooper() == Looper.getMainLooper()) svc.addHistory(sentence, speaker);
+        else svc.handler.post(() -> svc.addHistory(sentence, speaker));
     }
 
-    private void addHistory(String sentence) {
+    private void addHistory(String sentence, int speaker) {
         syncSession();
-        history.append(sentence);
+        history.append(sentence, speaker);
         if (editing) {
             addedWhileEditing++;
             if (editId == null) editId = TranscriptRecorder.getInstance(this).currentId();
@@ -187,17 +201,26 @@ public class SubtitleOverlayService extends Service {
 
     /** Finalized lines in grey, then the in-progress remainder (blue, bold) as the last paragraph. */
     private void renderHistory(boolean stick) {
-        historyText.setText(buildCaptions());
+        historyText.setText(buildCaptions(this::openSpeakerRow));
         if (stick) {
             historyScroll.post(() -> historyScroll.fullScroll(View.FOCUS_DOWN));
         }
     }
 
-    private SpannableStringBuilder buildCaptions() {
+    /** @param onLabelTap called with the tapped speaker; null makes plain labels */
+    private SpannableStringBuilder buildCaptions(Consumer<SpeakerLabels.Label> onLabelTap) {
+        syncSession();
         SpannableStringBuilder sb = new SpannableStringBuilder();
-        sb.append(history.joined().replace("\n", "\n\n"));
-        sb.setSpan(new ForegroundColorSpan(HISTORY_COLOR), 0, sb.length(),
-                Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        for (SubtitleHistory.Row row : history.rows()) {
+            if (sb.length() > 0) sb.append("\n\n");
+            if (row.label != null) {
+                SpeakerLabelSpan.append(sb, row.label, row.renameable ? onLabelTap : null);
+            }
+            int from = sb.length();
+            sb.append(row.text);
+            sb.setSpan(new ForegroundColorSpan(HISTORY_COLOR), from, sb.length(),
+                    Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        }
         String rest = liveText == null ? "" : liveText;
         rest = SubtitleHistory.liveRemainderAgainst(history.recentRaw(), rest).trim();
         if (!rest.isEmpty()) {
@@ -222,7 +245,7 @@ public class SubtitleOverlayService extends Service {
     }
 
     private void updateMirror() {
-        if (lockScreenMirror != null) lockScreenMirror.accept(buildCaptions());
+        if (lockScreenMirror != null) lockScreenMirror.accept(buildCaptions(null));
     }
 
     private void renderLive() {
@@ -321,10 +344,33 @@ public class SubtitleOverlayService extends Service {
      * the row is open.
      */
     private void openNameRow() {
-        if (nameRowOpen || editing || !expanded) return;
+        openNameRow(null, null, getString(R.string.overlay_name_hint),
+                TranscriptRecorder.getInstance(this).currentName(), TranscriptStore.MAX_NAME_LENGTH);
+    }
+
+    /** The same row, renaming the speaker whose label was tapped. */
+    private void openSpeakerRow(SpeakerLabels.Label label) {
+        syncSession();
+        java.util.Map<Integer, String> names = TranscriptRecorder.getInstance(this).speakerNames();
+        String custom = names.get(label.speaker);
+        openNameRow(SpeakerLabels.sameName(label.speaker, history.sessionSpeakers(), names),
+                getString(R.string.speaker_rename_title, label.name),
+                getString(R.string.speaker_name_hint),
+                custom == null ? "" : custom, TranscriptStore.MAX_SPEAKER_NAME_LENGTH);
+    }
+
+    private void openNameRow(java.util.Set<Integer> speakers, String title, String hint,
+                             String value, int maxLength) {
+        if (editing || !expanded) return;
+        // Already open for something else: keep the focus, whose original state is stored already
+        if (!nameRowOpen) takeKeyboardFocus();
         nameRowOpen = true;
-        takeKeyboardFocus();
-        nameInput.setText(TranscriptRecorder.getInstance(this).currentName());
+        namedSpeakers = speakers;
+        nameTitle.setText(title);
+        nameTitle.setVisibility(title == null ? View.GONE : View.VISIBLE);
+        nameInput.setHint(hint);
+        nameInput.setFilters(new InputFilter[]{new InputFilter.LengthFilter(maxLength)});
+        nameInput.setText(value);
         nameInput.setSelection(nameInput.getText().length());
         nameRow.setVisibility(View.VISIBLE);
         pushLayout();
@@ -340,10 +386,14 @@ public class SubtitleOverlayService extends Service {
     private void closeNameRow() {
         if (!nameRowOpen) return;
         nameRowOpen = false;
+        namedSpeakers = null;
+        nameTitle.setVisibility(View.GONE);
         nameInput.clearFocus();
         nameRow.setVisibility(View.GONE);
         releaseKeyboardFocus();
         pushLayout();
+        // New sentences came in meanwhile: without this the captions would seem to have stopped
+        historyScroll.post(() -> historyScroll.fullScroll(View.FOCUS_DOWN));
     }
 
     private void takeKeyboardFocus() {
@@ -363,10 +413,14 @@ public class SubtitleOverlayService extends Service {
 
     /** A new recording session started: lines still on screen belong to an earlier saved file. */
     private void syncSession() {
-        int current = TranscriptRecorder.getInstance(this).sessionNumber();
-        if (current == shownSession) return;
-        shownSession = current;
-        history.startSession();
+        TranscriptRecorder recorder = TranscriptRecorder.getInstance(this);
+        int current = recorder.sessionNumber();
+        if (current != shownSession) {
+            shownSession = current;
+            history.startSession();
+            if (namedSpeakers != null) closeNameRow(); // those numbers mean other people now
+        }
+        history.setSpeakerNames(recorder.speakerNames());
     }
 
     private void openEditor() {
@@ -430,7 +484,31 @@ public class SubtitleOverlayService extends Service {
         pushLayout();
     }
 
+    private void commitSpeakerName() {
+        syncSession();
+        if (namedSpeakers == null) return; // a new session began meanwhile
+        String name = nameInput.getText().toString();
+        try {
+            TranscriptRecorder.getInstance(this).setSpeakerNames(namedSpeakers, name);
+        } catch (IOException e) {
+            Log.e(TAG, "Could not save speaker name", e);
+            Toast.makeText(this, getString(R.string.overlay_save_failed, e.getMessage()),
+                    Toast.LENGTH_LONG).show();
+            return;
+        }
+        String clean = TranscriptStore.sanitizeSpeakerName(name);
+        Toast.makeText(this, clean.isEmpty() ? getString(R.string.speaker_name_reset)
+                : getString(R.string.speaker_renamed, clean), Toast.LENGTH_SHORT).show();
+        closeNameRow();
+        refreshHistory();
+        renderLive();
+    }
+
     private void commitName() {
+        if (namedSpeakers != null) {
+            commitSpeakerName();
+            return;
+        }
         String name = nameInput.getText().toString();
         try {
             TranscriptRecorder.getInstance(this).setName(name);
@@ -440,7 +518,7 @@ public class SubtitleOverlayService extends Service {
                     Toast.LENGTH_LONG).show();
             return;
         }
-        String clean = com.example.subtitles.model.transcript.TranscriptStore.sanitizeName(name);
+        String clean = TranscriptStore.sanitizeName(name);
         Toast.makeText(this, clean.isEmpty() ? getString(R.string.overlay_saved_by_date)
                 : getString(R.string.overlay_saved_named, clean), Toast.LENGTH_SHORT).show();
         closeNameRow();
@@ -590,15 +668,21 @@ public class SubtitleOverlayService extends Service {
         }, this::endEdit);
         nameRow = overlayView.findViewById(R.id.overlay_name_row);
         nameInput = overlayView.findViewById(R.id.overlay_name_input);
+        nameTitle = overlayView.findViewById(R.id.overlay_name_title);
         historyScroll = overlayView.findViewById(R.id.overlay_history_scroll);
         historyText = overlayView.findViewById(R.id.overlay_history);
+        historyText.setMovementMethod(LinkMovementMethod.getInstance()); // tappable speaker names
+        historyText.setHighlightColor(Color.TRANSPARENT);
+        // The movement method made it focusable: scrolling to the end would then take the keyboard
+        // away from the name being typed
+        historyText.setFocusable(false);
         basePaddingPx = overlayRoot.getPaddingLeft();
         btnOff.setOnClickListener(v -> {
             closeNameRow();
             FloatingToggleButtonService.turnOff();
         });
         btnSave.setOnClickListener(v -> {
-            if (nameRowOpen) closeNameRow(); else openNameRow();
+            if (nameRowOpen && namedSpeakers == null) closeNameRow(); else openNameRow();
         });
         overlayView.findViewById(R.id.overlay_name_ok).setOnClickListener(v -> commitName());
         overlayView.findViewById(R.id.overlay_name_cancel).setOnClickListener(v -> closeNameRow());

@@ -157,4 +157,64 @@ public class TranscriptRecorderTest {
         assertEquals(null, recorder.currentId());
     }
 
+    @Test
+    public void speakerNameGivenBeforeTheFileExistsIsSavedWithIt() throws Exception {
+        recorder.begin();
+        recorder.setSpeakerName(2, " An ");
+        assertEquals("{2=An}", recorder.speakerNames().toString());
+        assertTrue(store.list().isEmpty());
+        recorder.onSentence("Alô", 2);
+        String id = recorder.currentId();
+        assertEquals("{2=An}", store.speakerNames(id).toString());
+        assertEquals(2, store.read(id).get(0).speaker);
+        recorder.setSpeakerName(2, "");
+        assertTrue(store.speakerNames(id).isEmpty());
+        assertTrue(recorder.speakerNames().isEmpty());
+    }
+
+    @Test
+    public void speakerNamesDoNotLeakIntoTheNextSession() throws Exception {
+        recorder.begin();
+        recorder.onSentence("a", 1);
+        String first = recorder.currentId();
+        recorder.setSpeakerName(1, "An");
+        recorder.finish();
+        assertEquals("{1=An}", recorder.speakerNames().toString()); // still on screen
+        now.set(at(10, 0, 0));
+        recorder.begin();
+        recorder.onSentence("b", 1);
+        assertTrue(recorder.speakerNames().isEmpty());
+        assertTrue(store.speakerNames(recorder.currentId()).isEmpty());
+        // renaming in the saved screen: the old session leaves the running one alone
+        recorder.setSpeakerNames(first, java.util.Arrays.asList(1), "Bình");
+        assertEquals("{1=Bình}", store.speakerNames(first).toString());
+        assertTrue(recorder.speakerNames().isEmpty());
+        recorder.setSpeakerNames(recorder.currentId(), java.util.Arrays.asList(1), "Cúc");
+        assertEquals("{1=Cúc}", recorder.speakerNames().toString());
+    }
+
+    @Test
+    public void speakerNamesContinueInTheNewFileAfterADelete() throws Exception {
+        recorder.begin();
+        recorder.onSentence("a", 1);
+        recorder.setSpeakerName(1, "An");
+        String first = recorder.currentId();
+        store.delete(first);
+        recorder.onDeleted(first);
+        recorder.onSentence("b", 1);
+        assertEquals("{1=An}", store.speakerNames(recorder.currentId()).toString());
+    }
+
+    @Test
+    public void failedRenameChangesNothing() throws Exception {
+        recorder.begin();
+        recorder.onSentence("a", 1);
+        store.delete(recorder.currentId()); // behind the recorder's back
+        try {
+            recorder.setSpeakerName(1, "An");
+            org.junit.Assert.fail();
+        } catch (IOException expected) {
+            assertTrue(recorder.speakerNames().isEmpty());
+        }
+    }
 }

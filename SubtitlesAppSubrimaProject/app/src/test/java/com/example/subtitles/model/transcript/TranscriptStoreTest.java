@@ -233,4 +233,97 @@ public class TranscriptStoreTest {
         }
     }
 
+    private static List<Integer> speakers(List<TranscriptStore.Line> lines) {
+        return TranscriptText.speakersOf(lines);
+    }
+
+    private String raw(String id) throws Exception {
+        return new String(Files.readAllBytes(new File(dir, id + ".txt").toPath()),
+                StandardCharsets.UTF_8);
+    }
+
+    @Test
+    public void speakerColumnIsWrittenOnlyWhenKnown() throws Exception {
+        String id = store.create(at(2026, 12, 19, 8, 0, 0));
+        store.append(id, 1L, "a", 0);
+        store.append(id, 2L, "b\t7", 2);
+        assertEquals("1\ta\n2\tb 7\t2\n", raw(id));
+        assertEquals(java.util.Arrays.asList("a", "b 7"), texts(store.read(id)));
+        assertEquals(java.util.Arrays.asList(0, 2), speakers(store.read(id)));
+    }
+
+    @Test
+    public void oldFilesReadUnchanged() throws Exception {
+        String id = store.create(at(2026, 12, 19, 8, 0, 0));
+        Files.write(new File(dir, id + ".txt").toPath(),
+                "5\tcó 3\n6\t12\n7\tlạ\tchữ\n8\t\t2\n".getBytes(StandardCharsets.UTF_8));
+        assertEquals(java.util.Arrays.asList("có 3", "12", "lạ\tchữ"), texts(store.read(id)));
+        assertEquals(java.util.Arrays.asList(0, 0, 0), speakers(store.read(id)));
+        assertTrue(store.speakerNames(id).isEmpty());
+    }
+
+    @Test
+    public void speakerNamesAreSavedCleanedAndReset() throws Exception {
+        String id = store.create(at(2026, 12, 19, 8, 0, 0));
+        store.setSpeakerName(id, 2, " Chị\tLan\n");
+        store.setSpeakerNames(id, java.util.Arrays.asList(1, 3), "An");
+        assertEquals("{1=An, 2=Chị Lan, 3=An}", store.speakerNames(id).toString());
+        assertEquals("1\tAn\n2\tChị Lan\n3\tAn\n", new String(Files.readAllBytes(
+                new File(dir, id + ".speakers").toPath()), StandardCharsets.UTF_8));
+        store.setSpeakerName(id, 2, "  ");
+        assertEquals("{1=An, 3=An}", store.speakerNames(id).toString());
+        store.setSpeakerNames(id, java.util.Arrays.asList(1, 3), null);
+        assertFalse(new File(dir, id + ".speakers").exists());
+        assertFalse(new File(dir, id + ".speakers.tmp").exists());
+
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < 50; i++) sb.append('ế');
+        store.setSpeakerName(id, 1, sb.toString());
+        assertEquals(40, store.speakerNames(id).get(1).length());
+    }
+
+    @Test
+    public void damagedSpeakerNamesAreSkippedAndBadNumbersRefused() throws Exception {
+        String id = store.create(at(2026, 12, 19, 8, 0, 0));
+        Files.write(new File(dir, id + ".speakers").toPath(),
+                "rác\nx\tA\n0\tB\n2\tBình\n3\t \n".getBytes(StandardCharsets.UTF_8));
+        assertEquals("{2=Bình}", store.speakerNames(id).toString());
+        try {
+            store.setSpeakerName(id, 0, "A");
+            fail();
+        } catch (IllegalArgumentException expected) {
+            assertEquals("{2=Bình}", store.speakerNames(id).toString());
+        }
+    }
+
+    @Test
+    public void namesForAMissingSessionAreRefusedAndDeleteRemovesThem() throws Exception {
+        String id = store.create(at(2026, 12, 19, 8, 0, 0));
+        store.setSpeakerName(id, 1, "An");
+        store.delete(id);
+        assertEquals(0, dir.list().length);
+        try {
+            store.setSpeakerName(id, 1, "An");
+            fail();
+        } catch (java.io.IOException expected) {
+            assertEquals(0, dir.list().length);
+        }
+    }
+
+    @Test
+    public void editingKeepsTheSpeakers() throws Exception {
+        String id = store.create(at(2026, 12, 19, 8, 0, 0));
+        store.append(id, 1L, "a", 1);
+        store.append(id, 2L, "b", 2);
+        store.append(id, 3L, "c", 1);
+        store.append(id, 4L, "d", 3);
+        // b changed, d arrived while editing
+        store.replaceTail(id, java.util.Arrays.asList("a", "b", "c"), 1,
+                java.util.Arrays.asList("a", "B", "c"));
+        assertEquals("1\ta\t1\n2\tB\t2\n3\tc\t1\n4\td\t3\n", raw(id));
+        // a deleted: the rest keep their own speakers
+        store.replaceTail(id, java.util.Arrays.asList("a", "B", "c", "d"), 0,
+                java.util.Arrays.asList("B", "c", "d"));
+        assertEquals("2\tB\t2\n3\tc\t1\n4\td\t3\n", raw(id));
+    }
 }

@@ -65,6 +65,16 @@
     <string name="saved_share_failed">Không chia sẻ được bản này</string>
     <string name="saved_share_chooser">Chia sẻ bản lưu</string>
     <string name="saved_empty_session">(Chưa có câu nào)</string>
+    <string name="share_as_file">Gửi file (.txt)</string>
+    <string name="share_as_text">Gửi dạng chữ</string>
+    <string name="share_text_too_long">Bản này dài quá, hãy chọn “Gửi file (.txt)”</string>
+    <string name="speaker_button">Người nói</string>
+    <string name="speaker_list_title">Chọn người để đổi tên</string>
+    <string name="speaker_list_row">%1$s · %2$d câu</string>
+    <string name="speaker_rename_title">Đổi tên “%1$s”</string>
+    <string name="speaker_name_hint">Để trống thì dùng tên mặc định</string>
+    <string name="speaker_renamed">Đã đổi tên thành: %1$s</string>
+    <string name="speaker_name_reset">Đã trở lại tên mặc định</string>
     <string name="author_name">Vuong Dao Nghe</string>
     <string name="floating_close">Đóng ứng dụng</string>
     <string name="need_overlay_permission">Hãy bật quyền “Hiển thị trên ứng dụng khác” để hiện phụ đề</string>

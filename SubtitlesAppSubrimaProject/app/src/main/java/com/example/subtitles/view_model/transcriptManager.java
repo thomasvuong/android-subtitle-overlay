@@ -198,8 +198,8 @@ public class transcriptManager {
                     if (whisperCorrection) {
                         histText = dictionary.getCorrection(srcLang, histText);
                     }
-                    TranscriptRecorder.getInstance(context).onSentence(histText);
-                    com.example.subtitles.view.overlay.SubtitleOverlayService.appendHistory(histText);
+                    TranscriptRecorder.getInstance(context).onSentence(histText, seg.getSpeaker());
+                    com.example.subtitles.view.overlay.SubtitleOverlayService.appendHistory(histText, seg.getSpeaker());
                 }
                 // Only relevant when Whisper-based correction is enabled
                 if (!whisperCorrection) return;
@@ -405,6 +405,7 @@ public class transcriptManager {
         }
         wakeLock.acquire(); // released in stop(); a session has no known maximum length
         TranscriptRecorder.getInstance(context).begin();
+        sherpa.resetSpeakers();
         setParmeters();
         startEngine(srcLang);
         boolean started = capturer.start();

@@ -28,6 +28,9 @@ public class transcriptSegment {
 
     /** Recognized sentence text */
     private String sentence;
+
+    /** Who said it: 1, 2, ... within the session, 0 when unknown */
+    private final int speaker;
     /**
      * Creates a new transcription segment.
      *
@@ -36,9 +39,18 @@ public class transcriptSegment {
      * @param sentence recognized text
      */
     public transcriptSegment(long start, long end, String sentence) {
+        this(start, end, sentence, 0);
+    }
+
+    public transcriptSegment(long start, long end, String sentence, int speaker) {
         this.start = start;
         this.end = end;
         this.sentence = sentence;
+        this.speaker = speaker;
+    }
+
+    public int getSpeaker() {
+        return speaker;
     }
     /**
      * @return segment start time in milliseconds

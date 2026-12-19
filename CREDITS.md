@@ -11,6 +11,7 @@ This project leverages outstanding open-source and proprietary libraries:
 * [JTransforms](https://github.com/wendykierp/JTransforms) — Audio processing and FFT (BSD)
 * [PyAnnote](https://github.com/pyannote/pyannote-audio) — Speaker embedding extraction via ONNX model (MIT)
 * [SentencePiece](https://github.com/google/sentencepiece) — Unsupervised text tokenizer (Experimental integration / Apache 2.0)
+* [3D-Speaker CAM++](https://github.com/modelscope/3D-Speaker) — Speaker embedding model telling voices apart, half precision (Apache 2.0)
 
 ## Proprietary & Free Services
 

@@ -6,6 +6,8 @@ import android.os.Handler;
 import android.os.Looper;
 import android.util.Log;
 import com.example.subtitles.model.transcription.correction.transcriptSegment;
+import com.example.subtitles.model.transcription.speaker.SpeakerIdentifier;
+import com.example.subtitles.model.transcription.speaker.SpeakerTracker;
 import com.k2fsa.sherpa.onnx.FeatureConfig;
 import com.k2fsa.sherpa.onnx.OfflineModelConfig;
 import com.k2fsa.sherpa.onnx.OfflineRecognizer;
@@ -27,7 +29,7 @@ public class SherpaStreamTranscriber {
 
     private static final String TAG = "SherpaTranscriber";
     private static final int SAMPLE_RATE = 16000;
-    private static final int VAD_WINDOW = 512;
+    private static final int VAD_WINDOW = LevelCut.WINDOW;
     private static final int PREROLL_SAMPLES = 9600;
     private static final int DECODE_INTERVAL_SAMPLES = 6400;
     private static final int MIN_DECODE_SAMPLES = 8000;
@@ -47,10 +49,14 @@ public class SherpaStreamTranscriber {
     private final ExecutorService loader = Executors.newSingleThreadExecutor();
     private OfflineRecognizer recognizer;
     private Vad vad;
+    private volatile SpeakerIdentifier speakers;
+    // Survives an engine restart within a session, so numbers keep meaning the same people
+    private volatile SpeakerTracker speakerTracker = new SpeakerTracker();
 
     private final FloatBuffer pending = new FloatBuffer();
     private final FloatBuffer preRoll = new FloatBuffer();
-    private final FloatBuffer segment = new FloatBuffer();
+    private final OpenSegment segment = new OpenSegment();
+    private final GhostFilter ghosts = new GhostFilter();
     private boolean inSegment;
     private boolean segmentEnded;
     private long segStartMs;
@@ -73,45 +79,13 @@ public class SherpaStreamTranscriber {
         return instance;
     }
 
-    private static final class FloatBuffer {
-        float[] data = new float[32000];
-        int size;
-
-        void add(float[] src, int off, int len) {
-            if (size + len > data.length) {
-                int newCapacity = Math.max(data.length * 2, size + len);
-                data = Arrays.copyOf(data, newCapacity);
-            }
-            System.arraycopy(src, off, data, size, len);
-            size += len;
-        }
-
-        void clear() {
-            size = 0;
-        }
-
-        float[] toArray() {
-            return Arrays.copyOf(data, size);
-        }
-
-        void dropFront(int n) {
-            if (n >= size) {
-                size = 0;
-                return;
-            }
-            System.arraycopy(data, n, data, 0, size - n);
-            size -= n;
-        }
-
-        void keepLast(int n) {
-            if (size > n) {
-                dropFront(size - n);
-            }
-        }
-    }
-
     public void setListener(VoskStreamTranscriber.Listener l) {
         listener = l;
+    }
+
+    /** A new subtitle session: speaker numbers start again. Call before the engine starts. */
+    public void resetSpeakers() {
+        speakerTracker = new SpeakerTracker(); // a new object: a late old worker cannot touch it
     }
 
     public void switchLanguageAsync(String lang) {
@@ -131,6 +105,7 @@ public class SherpaStreamTranscriber {
                         return;
                     }
                     loadModels();
+                    ghosts.reset();
                     running = true;
                     worker = new Thread(SherpaStreamTranscriber.this::workerLoop, "SherpaWorker");
                     worker.start();
@@ -189,6 +164,8 @@ public class SherpaStreamTranscriber {
         vadCfg.setDebug(false);
 
         vad = new Vad(context.getAssets(), vadCfg);
+        speakers = new SpeakerIdentifier(context.getAssets(), ASSET_DIR + "/speaker.onnx",
+                ASSET_DIR + "/speaker_mean.txt", SAMPLE_RATE, speakerTracker, TAG);
     }
 
     private void releaseModels() {
@@ -199,6 +176,10 @@ public class SherpaStreamTranscriber {
         if (vad != null) {
             vad.release();
             vad = null;
+        }
+        if (speakers != null) {
+            speakers.release();
+            speakers = null;
         }
     }
 
@@ -247,9 +228,8 @@ public class SherpaStreamTranscriber {
     private void handleWindow(float[] w, boolean speech, long t) {
         if (!inSegment) {
             if (speech) {
-                segment.clear();
-                segment.add(preRoll.data, 0, preRoll.size);
-                segment.add(w, 0, w.length);
+                segment.begin(preRoll);
+                segment.add(w);
                 preRoll.clear();
                 inSegment = true;
                 segmentOpen = true;
@@ -269,10 +249,14 @@ public class SherpaStreamTranscriber {
             preRoll.keepLast(PREROLL_SAMPLES);
             return;
         }
-        segment.add(w, 0, w.length);
+        boolean pause = segment.add(w);
         segEndMs = t;
-        if (!speech || segment.size >= MAX_SEGMENT_SAMPLES) {
-            finishSegment();
+        if (!speech) {
+            finishSegment(segment.size(), false);
+        } else if (pause) {
+            finishSegment(segment.pauseCut(), true);
+        } else if (segment.size() >= MAX_SEGMENT_SAMPLES) {
+            finishSegment(segment.quietestCut(), true);
         }
     }
 
@@ -281,12 +265,12 @@ public class SherpaStreamTranscriber {
             return;
         }
         if (segmentEnded) {
-            finishSegment();
+            finishSegment(segment.size(), false);
             return;
         }
-        if (segment.size >= MIN_DECODE_SAMPLES && segment.size - lastDecodeSize >= DECODE_INTERVAL_SAMPLES) {
-            lastDecodeSize = segment.size;
-            String text = decode(segment.toArray());
+        if (segment.size() >= MIN_DECODE_SAMPLES && segment.size() - lastDecodeSize >= DECODE_INTERVAL_SAMPLES) {
+            lastDecodeSize = segment.size();
+            String text = withoutGhost(decode(segment.first(segment.size())), segment.size());
             if (!text.isEmpty()) {
                 openPartial = text;
                 notifyUi(join(previousText, text));
@@ -294,30 +278,41 @@ public class SherpaStreamTranscriber {
         }
     }
 
-    private void finishSegment() {
+    /**
+     * Sends out the first {@code cut} samples as a sentence. When the segment goes on (the voice
+     * detector still hears speech), the rest is kept as the start of the next sentence.
+     */
+    private void finishSegment(int cut, boolean goesOn) {
         final long start = segStartMs;
-        final long end = segEndMs;
-        boolean full = segment.size >= MAX_SEGMENT_SAMPLES;
-        int cut = full ? quietestCut() : segment.size;
-        String text = decode(Arrays.copyOf(segment.data, cut));
+        // Equals segEndMs unless audio is left over, which then belongs to the next sentence
+        final long end = Math.max(start, segEndMs - (segment.size() - cut) * 1000L / SAMPLE_RATE);
+        float[] audio = segment.first(cut);
+        // Started before the decode so both run side by side and the caption hardly waits
+        SpeakerIdentifier ids = speakers;
+        SpeakerIdentifier.Job job = ids == null ? null
+                : ids.start(audio, cut, segment.lead(cut), segment.tail(cut));
+        String text = withoutGhost(decode(audio), cut);
         openPartial = "";
+        if (text.isEmpty() && job != null) ids.discard(job);
         if (!text.isEmpty()) {
+            ghosts.onSent(segment.peak(cut));
+            final int speaker = job == null ? 0 : ids.finish(job);
             main.post(() -> {
                 VoskStreamTranscriber.Listener l = listener;
-                if (l != null) l.onFinalResult(new transcriptSegment(start, end, text));
+                if (l != null) l.onFinalResult(new transcriptSegment(start, end, text, speaker));
             });
             previousText = lastWords(join(previousText, text), MAX_PREVIOUS_WORDS);
             notifyUi(previousText);
         }
-        if (full) {
-            segment.dropFront(cut);
+        if (goesOn) {
+            segment.continueAfter(cut);
             lastDecodeSize = 0;
-            segStartMs = segEndMs;
+            segStartMs = end;
             segmentEnded = false;
             return;
         }
         preRoll.clear();
-        preRoll.add(segment.data, Math.max(0, segment.size - PREROLL_SAMPLES), Math.min(segment.size, PREROLL_SAMPLES));
+        preRoll.add(audio, Math.max(0, cut - PREROLL_SAMPLES), Math.min(cut, PREROLL_SAMPLES));
         segment.clear();
         inSegment = false;
         segmentOpen = false;
@@ -325,22 +320,11 @@ public class SherpaStreamTranscriber {
         lastDecodeSize = 0;
     }
 
-    private int quietestCut() {
-        int from = Math.max(0, segment.size - 2 * SAMPLE_RATE);
-        int frame = SAMPLE_RATE / 5;
-        int best = segment.size;
-        double bestEnergy = Double.MAX_VALUE;
-        for (int s = from; s + frame <= segment.size; s += frame / 4) {
-            double e = 0;
-            for (int i = s; i < s + frame; i++) {
-                e += segment.data[i] * segment.data[i];
-            }
-            if (e < bestEnergy) {
-                bestEnergy = e;
-                best = s + frame / 2;
-            }
-        }
-        return best;
+    /** Empty instead of a word invented from the pause after a cut. */
+    private String withoutGhost(String text, int cut) {
+        if (!ghosts.isGhost(text, segment.isContinued(), segment.peak(cut))) return text;
+        Log.d(TAG, "ghost word dropped");
+        return "";
     }
 
     private String decode(float[] samples) {
@@ -405,9 +389,10 @@ public class SherpaStreamTranscriber {
         if (inSegment && !leftover.isEmpty()) {
             final long start = segStartMs;
             final long end = segEndMs;
+            final int speaker = speakers == null ? 0 : speakers.last();
             main.post(() -> {
                 VoskStreamTranscriber.Listener l = listener;
-                if (l != null) l.onFinalResult(new transcriptSegment(start, end, leftover));
+                if (l != null) l.onFinalResult(new transcriptSegment(start, end, leftover, speaker));
             });
         }
         openPartial = "";

@@ -8,6 +8,10 @@ import android.widget.Toast;
 
 import java.io.File;
 import java.io.IOException;
+import java.util.Collection;
+import java.util.Collections;
+import java.util.Map;
+import java.util.TreeMap;
 import java.util.function.LongSupplier;
 
 /**
@@ -36,6 +40,8 @@ public final class TranscriptRecorder {
     private long startMillis;
     private String currentId;
     private String pendingName = "";
+    /// Speaker names of the running session; kept in memory since every caption redraw needs them
+    private Map<Integer, String> speakerNames = new TreeMap<>();
     private boolean errorReported;
 
     TranscriptRecorder(TranscriptStore store, Sink sink, LongSupplier clock) {
@@ -69,6 +75,7 @@ public final class TranscriptRecorder {
         startMillis = clock.getAsLong();
         currentId = null;
         pendingName = "";
+        speakerNames = new TreeMap<>();
         errorReported = false;
     }
 
@@ -79,6 +86,11 @@ public final class TranscriptRecorder {
     }
 
     public synchronized void onSentence(String text) {
+        onSentence(text, 0);
+    }
+
+    /** @param speaker number within the session, 0 when unknown */
+    public synchronized void onSentence(String text, int speaker) {
         if (text == null || text.trim().isEmpty()) return;
         if (!active) {
             sink.onIgnored("sentence outside a session");
@@ -87,9 +99,9 @@ public final class TranscriptRecorder {
         try {
             if (currentId == null) {
                 currentId = store.create(startMillis);
-                if (!pendingName.isEmpty()) store.rename(currentId, pendingName);
+                applyPendingNames(currentId);
             }
-            store.append(currentId, clock.getAsLong(), text);
+            store.append(currentId, clock.getAsLong(), text, speaker);
         } catch (IOException e) {
             if (!errorReported) {
                 errorReported = true;
@@ -115,10 +127,45 @@ public final class TranscriptRecorder {
         String id = currentId;
         if (id == null) {
             id = store.create(active ? startMillis : now);
-            if (!pendingName.isEmpty()) store.rename(id, pendingName);
-            if (active) currentId = id;
+            if (active) {
+                currentId = id;
+                applyPendingNames(id);
+            } else if (!pendingName.isEmpty()) {
+                store.rename(id, pendingName);
+            }
         }
         for (String line : lines) store.append(id, now, line);
+    }
+
+    private void applyPendingNames(String id) throws IOException {
+        if (!pendingName.isEmpty()) store.rename(id, pendingName);
+        for (Map.Entry<Integer, String> e : speakerNames.entrySet()) {
+            store.setSpeakerName(id, e.getKey(), e.getValue());
+        }
+    }
+
+    /** Names a speaker of the running session now, or as soon as its file exists; blank = default. */
+    public synchronized void setSpeakerName(int number, String name) throws IOException {
+        setSpeakerNames(Collections.singleton(number), name);
+    }
+
+    public synchronized void setSpeakerNames(Collection<Integer> numbers, String name)
+            throws IOException {
+        Map<Integer, String> next = TranscriptStore.withSpeakerNames(speakerNames, numbers, name);
+        if (currentId != null) store.setSpeakerNames(currentId, numbers, name);
+        speakerNames = next;
+    }
+
+    /** Renames speakers of any saved session; when it is the running one, captions follow too. */
+    public synchronized void setSpeakerNames(String id, Collection<Integer> numbers, String name)
+            throws IOException {
+        if (id.equals(currentId)) setSpeakerNames(numbers, name);
+        else store.setSpeakerNames(id, numbers, name);
+    }
+
+    /** Names in the running session; still those of the last one until a new session begins. */
+    public synchronized Map<Integer, String> speakerNames() {
+        return new TreeMap<>(speakerNames);
     }
 
     /** Names the current session now, or as soon as its file exists. */
@@ -136,7 +183,10 @@ public final class TranscriptRecorder {
         return pendingName;
     }
 
-    /** Call after a session file was deleted from a screen. */
+    /**
+     * Call after a session file was deleted from a screen. Speaker names stay: the running session
+     * goes on in a new file with the same speaker numbers.
+     */
     public synchronized void onDeleted(String id) {
         if (id != null && id.equals(currentId)) {
             currentId = null;

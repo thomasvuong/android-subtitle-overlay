@@ -108,4 +108,79 @@ public class SubtitleHistoryTest {
         assertEquals(SubtitleHistory.MAX_LINES, h.sessionLines().size());
     }
 
+    /** "label:text" per row, "*" after labels that cannot be renamed. */
+    private static java.util.List<String> rows(SubtitleHistory h) {
+        java.util.List<String> out = new java.util.ArrayList<>();
+        for (SubtitleHistory.Row r : h.rows()) {
+            out.add(r.label == null ? r.text : r.label.name + (r.renameable ? "" : "*") + ":" + r.text);
+        }
+        return out;
+    }
+
+    @Test
+    public void labelsAppearWithTheSecondSpeaker() {
+        SubtitleHistory h = new SubtitleHistory();
+        h.append("a", 1);
+        h.append("b", 1);
+        assertEquals(Arrays.asList("a", "b"), rows(h));
+        h.append("c", 2);
+        assertEquals(Arrays.asList("Người 1:a", "b", "Người 2:c"), rows(h));
+        assertEquals("a\nb\nc", h.joined());
+        h.setSpeakerNames(Collections.singletonMap(2, "An"));
+        assertEquals(Arrays.asList("Người 1:a", "b", "An:c"), rows(h));
+    }
+
+    @Test
+    public void editingKeepsSpeakers() {
+        SubtitleHistory h = new SubtitleHistory();
+        h.append("cũ", 5);
+        h.startSession();
+        h.append("a", 1);
+        h.append("b", 2);
+        h.append("c", 1);
+        h.append("mới", 2);
+        h.replaceSession(Arrays.asList("a", "B", "c"), 1);
+        assertEquals(Arrays.asList("cũ", "Người 1:a", "Người 2:B", "Người 1:c", "Người 2:mới"), rows(h));
+        h.replaceSession(Arrays.asList("a", "c"), 2); // the old lines a, B become a, c
+        assertEquals(Arrays.asList("cũ", "Người 1:a", "Người 2:c", "Người 1:c", "Người 2:mới"), rows(h));
+        h.replaceSession(Collections.<String>emptyList(), 1);
+        assertEquals(Arrays.asList("cũ", "mới"), rows(h)); // only one speaker is left
+    }
+
+    @Test
+    public void earlierSessionKeepsItsNamesAndCannotBeRenamed() {
+        SubtitleHistory h = new SubtitleHistory();
+        h.append("a", 1);
+        h.append("b", 2);
+        h.setSpeakerNames(Collections.singletonMap(1, "An"));
+        h.startSession();
+        h.append("c", 2);
+        assertEquals(Arrays.asList("An*:a", "Người 2*:b", "c"), rows(h));
+        h.setSpeakerNames(Collections.singletonMap(2, "Bình"));
+        assertEquals(Arrays.asList("An*:a", "Người 2*:b", "Bình:c"), rows(h));
+        h.setSpeakerNames(Collections.singletonMap(2, "Người 2"));
+        assertEquals("Người 2:c", rows(h).get(2)); // same name, but another session
+    }
+
+    @Test
+    public void clearedSpeakersStillCountButNotAcrossSessions() {
+        SubtitleHistory h = new SubtitleHistory();
+        h.append("a", 1);
+        h.append("b", 2);
+        h.clear();
+        h.append("c", 2);
+        assertEquals(Arrays.asList("Người 2:c"), rows(h));
+        h.startSession();
+        h.append("d", 1);
+        assertEquals(Arrays.asList("Người 2*:c", "d"), rows(h));
+    }
+
+    @Test
+    public void speakerScrolledPastTheCapStillCounts() {
+        SubtitleHistory h = new SubtitleHistory();
+        h.append("a", 1);
+        for (int i = 0; i < SubtitleHistory.MAX_LINES; i++) h.append("c" + i, 2);
+        assertEquals("Người 2:c0", rows(h).get(0));
+        assertEquals("c1", rows(h).get(1));
+    }
 }

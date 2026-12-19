@@ -105,6 +105,17 @@
             android:name=".view.screens.TranscriptDetailActivity"
             android:exported="false" />
 
+        <!-- Lends one shared session file to the app the user picks, nothing else. -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.files"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/shared_files" />
+        </provider>
+
         <!--
             *******************************************************************
             Audio Capture Service

@@ -114,11 +114,13 @@ public class TranscriptListActivity extends AppCompatActivity {
     }
 
     private void showActions(TranscriptStore.Session s) {
-        String[] labels = {getString(R.string.saved_rename), getString(R.string.saved_delete)};
+        String[] labels = {getString(R.string.saved_rename), getString(R.string.saved_share),
+                getString(R.string.saved_delete)};
         new AlertDialog.Builder(this)
                 .setTitle(s.displayName())
                 .setItems(labels, (d, which) -> {
                     if (which == 0) TranscriptDialogs.showRename(this, store, s, this::reload);
+                    else if (which == 1) TranscriptShare.show(this, store, s, io);
                     else TranscriptDialogs.showDelete(this, store, s, this::reload);
                 })
                 .show();

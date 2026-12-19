@@ -1,0 +1,116 @@
+package com.example.subtitles.model.transcript;
+
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.TreeSet;
+
+/** One place that decides when a speaker label is shown, what it says and in which colour. */
+public final class SpeakerLabels {
+
+    // Readable on black, and none close to the live-text blue 0xFF64B5F6
+    private static final int[] COLORS = {
+            0xFFFFD54F, 0xFF81C784, 0xFFFF8A65, 0xFFF48FB1,
+            0xFF4DD0B5, 0xFFCE93D8, 0xFFDCE775, 0xFFFFAB91};
+
+    /** Who speaks from one line on. */
+    public static final class Label {
+        public final int speaker;
+        public final String name;
+        public final int color;
+
+        Label(int speaker, String name, int color) {
+            this.speaker = speaker;
+            this.name = name;
+            this.color = color;
+        }
+    }
+
+    /** Everything said under one display name; several numbers when the user merged them. */
+    public static final class Person {
+        public final Label label;
+        public final int sentences;
+
+        Person(Label label, int sentences) {
+            this.label = label;
+            this.sentences = sentences;
+        }
+    }
+
+    private SpeakerLabels() {}
+
+    public static String displayName(int speaker, Map<Integer, String> names) {
+        String custom = names.get(speaker);
+        return custom != null && !custom.isEmpty() ? custom : "Người " + speaker;
+    }
+
+    /** One person talking alone stays clean, unless that person was given a name. */
+    public static boolean needed(Collection<Integer> speakers, Map<Integer, String> names) {
+        if (!names.isEmpty()) return true;
+        Set<Integer> known = new HashSet<>(speakers);
+        known.remove(0);
+        return known.size() >= 2;
+    }
+
+    /** Null for an unknown speaker. People with the same name share the lowest number's colour. */
+    public static Label of(int speaker, Map<Integer, String> names) {
+        if (speaker <= 0) return null;
+        String name = displayName(speaker, names);
+        int first = speaker;
+        for (int n = speaker - 1; n >= 1; n--) {
+            if (displayName(n, names).equals(name)) first = n;
+        }
+        return new Label(speaker, name, COLORS[(first - 1) % COLORS.length]);
+    }
+
+    /** True when {@code current} must be written out after a line labelled {@code previous}. */
+    public static boolean changes(Label previous, Label current) {
+        return current != null && (previous == null || !previous.name.equals(current.name));
+    }
+
+    /** For each line the label to write above it, or null. */
+    public static List<Label> forLines(List<Integer> speakers, Map<Integer, String> names) {
+        boolean show = needed(speakers, names);
+        List<Label> out = new ArrayList<>();
+        Label previous = null;
+        for (int speaker : speakers) {
+            Label label = show ? of(speaker, names) : null;
+            out.add(changes(previous, label) ? label : null);
+            previous = label;
+        }
+        return out;
+    }
+
+    /** All numbers shown under the same name as {@code speaker}: they are renamed together. */
+    public static Set<Integer> sameName(int speaker, Collection<Integer> speakers,
+                                        Map<Integer, String> names) {
+        String name = displayName(speaker, names);
+        Set<Integer> candidates = new TreeSet<>(speakers);
+        candidates.addAll(names.keySet());
+        Set<Integer> out = new TreeSet<>();
+        out.add(speaker);
+        for (int n : candidates) {
+            if (n > 0 && displayName(n, names).equals(name)) out.add(n);
+        }
+        return out;
+    }
+
+    /** The people of a session, lowest number first. */
+    public static List<Person> people(List<Integer> speakers, Map<Integer, String> names) {
+        List<Person> out = new ArrayList<>();
+        Set<String> seen = new HashSet<>();
+        for (int speaker : new TreeSet<>(speakers)) {
+            Label label = of(speaker, names);
+            if (label == null || !seen.add(label.name)) continue;
+            int count = 0;
+            for (int s : speakers) {
+                if (s > 0 && displayName(s, names).equals(label.name)) count++;
+            }
+            out.add(new Person(label, count));
+        }
+        return out;
+    }
+}
