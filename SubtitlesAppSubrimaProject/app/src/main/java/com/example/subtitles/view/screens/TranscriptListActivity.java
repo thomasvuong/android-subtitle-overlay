@@ -45,6 +45,7 @@ public class TranscriptListActivity extends AppCompatActivity {
         setContentView(R.layout.activity_transcript_list);
         store = TranscriptRecorder.getInstance(this).store();
         findViewById(R.id.btnBack).setOnClickListener(v -> finish());
+        findViewById(R.id.btnVoices).setOnClickListener(v -> VoiceDialogs.show(this));
         listView = findViewById(R.id.listSessions);
         emptyView = findViewById(R.id.tvEmpty);
         adapter = new RowAdapter();

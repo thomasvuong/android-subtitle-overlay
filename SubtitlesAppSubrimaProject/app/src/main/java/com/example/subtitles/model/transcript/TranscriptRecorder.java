@@ -6,6 +6,8 @@ import android.os.Looper;
 import android.util.Log;
 import android.widget.Toast;
 
+import com.example.subtitles.model.transcription.speaker.VoiceMemory;
+
 import java.io.File;
 import java.io.IOException;
 import java.util.Collection;
@@ -23,6 +25,27 @@ public final class TranscriptRecorder {
     private static final String TAG = "TranscriptRecorder";
     /** After a silence this long the next sentence belongs to another conversation. */
     static final long NEW_FILE_AFTER_MILLIS = 10 * 60 * 1000L;
+
+    /** How often the voices of a running session are written, so a killed app loses little. */
+    static final long VOICE_SAVE_MILLIS = 15_000L;
+
+    /** Recognises people across sessions. Every file gets the voices heard in it beside its text. */
+    public interface Voices {
+        /** Speakers of the running session whose voice is that of a remembered person. */
+        Map<Integer, String> recognised();
+
+        void save(String id) throws IOException;
+
+        /**
+         * The user gave {@code numbers} one name (or took it away).
+         *
+         * @return true when the voice will be recognised next time
+         */
+        boolean named(String id, boolean running, Collection<Integer> numbers,
+                      Map<Integer, String> before, Map<Integer, String> after) throws IOException;
+
+        void finished(String id, Map<Integer, String> names) throws IOException;
+    }
 
     /** Receives problems; the Android implementation logs and shows a Toast. */
     interface Sink {
@@ -48,6 +71,9 @@ public final class TranscriptRecorder {
     private Map<Integer, String> speakerNames = new TreeMap<>();
     private boolean errorReported;
     private long lastSentenceMillis;
+    private Voices voices; // null: people are not recognised across sessions
+    private long voicesSavedMillis;
+    private int voicesSavedUpTo;
 
     TranscriptRecorder(TranscriptStore store, Sink sink, LongSupplier clock) {
         this.store = store;
@@ -62,7 +88,9 @@ public final class TranscriptRecorder {
                 if (instance == null) {
                     Context app = context.getApplicationContext();
                     TranscriptStore store = new TranscriptStore(new File(app.getFilesDir(), "transcripts"));
-                    instance = new TranscriptRecorder(store, new AndroidSink(app), System::currentTimeMillis);
+                    TranscriptRecorder created = new TranscriptRecorder(store, new AndroidSink(app), System::currentTimeMillis);
+                    created.setVoices(VoiceMemory.getInstance(app));
+                    instance = created;
                 }
                 local = instance;
             }
@@ -70,11 +98,16 @@ public final class TranscriptRecorder {
         return local;
     }
 
+    synchronized void setVoices(Voices v) {
+        voices = v;
+    }
+
     public TranscriptStore store() {
         return store;
     }
 
     public synchronized void begin() {
+        finishVoices(); // a quick restart skips finish()
         active = true;
         sessionNumber++;
         startMillis = clock.getAsLong();
@@ -86,6 +119,7 @@ public final class TranscriptRecorder {
 
     public synchronized void finish() {
         if (active) announceSaved();
+        finishVoices();
         active = false;
         currentId = null;
         pendingName = "";
@@ -111,11 +145,36 @@ public final class TranscriptRecorder {
                 applyPendingNames(currentId);
             }
             store.append(currentId, now, text, speaker);
+            if (speaker > 0 && voices != null) recogniseVoices(now, speaker);
         } catch (IOException e) {
             if (!errorReported) {
                 errorReported = true;
                 sink.onError(e);
             }
+        }
+    }
+
+    private void recogniseVoices(long now, int speaker) throws IOException {
+        for (Map.Entry<Integer, String> e : voices.recognised().entrySet()) {
+            if (speakerNames.containsKey(e.getKey())) continue; // the user knows better
+            store.setSpeakerName(currentId, e.getKey(), e.getValue());
+            speakerNames = TranscriptStore.withSpeakerNames(speakerNames,
+                    Collections.singleton(e.getKey()), e.getValue());
+        }
+        if (speaker > voicesSavedUpTo || now - voicesSavedMillis >= VOICE_SAVE_MILLIS) {
+            voices.save(currentId);
+            voicesSavedUpTo = Math.max(voicesSavedUpTo, speaker);
+            voicesSavedMillis = now;
+        }
+    }
+
+    private void finishVoices() {
+        voicesSavedUpTo = 0;
+        if (currentId == null || voices == null) return;
+        try {
+            voices.finished(currentId, speakerNames);
+        } catch (IOException e) {
+            sink.onError(e);
         }
     }
 
@@ -155,22 +214,39 @@ public final class TranscriptRecorder {
     }
 
     /** Names a speaker of the running session now, or as soon as its file exists; blank = default. */
-    public synchronized void setSpeakerName(int number, String name) throws IOException {
-        setSpeakerNames(Collections.singleton(number), name);
+    public synchronized boolean setSpeakerName(int number, String name) throws IOException {
+        return setSpeakerNames(Collections.singleton(number), name);
     }
 
-    public synchronized void setSpeakerNames(Collection<Integer> numbers, String name)
+    /** @return true when these voices will be recognised in later sessions */
+    public synchronized boolean setSpeakerNames(Collection<Integer> numbers, String name)
             throws IOException {
-        Map<Integer, String> next = TranscriptStore.withSpeakerNames(speakerNames, numbers, name);
+        Map<Integer, String> before = speakerNames;
+        Map<Integer, String> after = TranscriptStore.withSpeakerNames(before, numbers, name);
         if (currentId != null) store.setSpeakerNames(currentId, numbers, name);
-        speakerNames = next;
+        speakerNames = after;
+        return currentId != null && learnVoices(currentId, true, numbers, before, after);
     }
 
     /** Renames speakers of any saved session; when it is the running one, captions follow too. */
-    public synchronized void setSpeakerNames(String id, Collection<Integer> numbers, String name)
+    public synchronized boolean setSpeakerNames(String id, Collection<Integer> numbers, String name)
             throws IOException {
-        if (id.equals(currentId)) setSpeakerNames(numbers, name);
-        else store.setSpeakerNames(id, numbers, name);
+        if (id.equals(currentId)) return setSpeakerNames(numbers, name);
+        Map<Integer, String> before = store.speakerNames(id);
+        store.setSpeakerNames(id, numbers, name);
+        return learnVoices(id, false, numbers, before, store.speakerNames(id));
+    }
+
+    /** The new name is saved already: trouble with the voice must not look like a failed rename. */
+    private boolean learnVoices(String id, boolean running, Collection<Integer> numbers,
+                                Map<Integer, String> before, Map<Integer, String> after) {
+        if (voices == null) return false;
+        try {
+            return voices.named(id, running, numbers, before, after);
+        } catch (IOException e) {
+            sink.onError(e);
+            return false;
+        }
     }
 
     /** Names in the running session; still those of the last one until a new session begins. */
@@ -211,6 +287,7 @@ public final class TranscriptRecorder {
     public synchronized void startNew() {
         if (!active || currentId == null) return;
         announceSaved();
+        finishVoices();
         sessionNumber++;
         startMillis = clock.getAsLong();
         currentId = null;

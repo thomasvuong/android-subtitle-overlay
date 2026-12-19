@@ -568,8 +568,9 @@ public class SubtitleOverlayService extends Service {
         syncSession();
         if (namedSpeakers == null) return; // a new session began meanwhile
         String name = nameInput.getText().toString();
+        boolean remembered;
         try {
-            TranscriptRecorder.getInstance(this).setSpeakerNames(namedSpeakers, name);
+            remembered = TranscriptRecorder.getInstance(this).setSpeakerNames(namedSpeakers, name);
         } catch (IOException e) {
             Log.e(TAG, "Could not save speaker name", e);
             Toast.makeText(this, getString(R.string.overlay_save_failed, e.getMessage()),
@@ -578,7 +579,8 @@ public class SubtitleOverlayService extends Service {
         }
         String clean = TranscriptStore.sanitizeSpeakerName(name);
         Toast.makeText(this, clean.isEmpty() ? getString(R.string.speaker_name_reset)
-                : getString(R.string.speaker_renamed, clean), Toast.LENGTH_SHORT).show();
+                : getString(remembered ? R.string.speaker_remembered : R.string.speaker_renamed, clean),
+                Toast.LENGTH_LONG).show();
         closeNameRow();
         refreshHistory();
         renderLive();

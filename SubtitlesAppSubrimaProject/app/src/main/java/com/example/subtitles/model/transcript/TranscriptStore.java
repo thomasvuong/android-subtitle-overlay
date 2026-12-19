@@ -261,6 +261,8 @@ public final class TranscriptStore {
         if (sidecar.exists() && !sidecar.delete()) throw new IOException("Cannot delete name");
         File speakers = speakersFile(id);
         if (speakers.exists() && !speakers.delete()) throw new IOException("Cannot delete names");
+        File voices = new File(dir, id + ".voices");
+        if (voices.exists() && !voices.delete()) throw new IOException("Cannot delete voices");
         File file = txt(id);
         if (file.exists() && !file.delete()) throw new IOException("Cannot delete session");
     }

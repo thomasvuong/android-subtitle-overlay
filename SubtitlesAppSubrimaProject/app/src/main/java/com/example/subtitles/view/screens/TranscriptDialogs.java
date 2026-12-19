@@ -26,7 +26,7 @@ final class TranscriptDialogs {
     private TranscriptDialogs() {}
 
     /// Typing is all these dialogs are for, so the keyboard comes up by itself
-    private static final int KEYBOARD_VISIBLE =
+    static final int KEYBOARD_VISIBLE =
             WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE;
 
     /** Rename dialog prefilled with the current custom name; a blank name restores the date name. */
@@ -49,7 +49,7 @@ final class TranscriptDialogs {
                 .show().getWindow().setSoftInputMode(KEYBOARD_VISIBLE);
     }
 
-    private static EditText nameInput(Activity activity, int hint, String value) {
+    static EditText nameInput(Activity activity, int hint, String value) {
         EditText input = new EditText(activity);
         input.setSingleLine(true);
         input.setInputType(InputType.TYPE_CLASS_TEXT);
@@ -63,7 +63,7 @@ final class TranscriptDialogs {
         return input;
     }
 
-    private static FrameLayout padded(Activity activity, EditText input) {
+    static FrameLayout padded(Activity activity, EditText input) {
         FrameLayout box = new FrameLayout(activity);
         int pad = (int) (20 * activity.getResources().getDisplayMetrics().density);
         box.setPadding(pad, pad / 2, pad, 0);
@@ -84,13 +84,14 @@ final class TranscriptDialogs {
                 .setPositiveButton(R.string.saved_rename_ok, (d, w) -> {
                     String name = input.getText().toString();
                     try {
-                        TranscriptRecorder.getInstance(activity).setSpeakerNames(id,
+                        boolean remembered = TranscriptRecorder.getInstance(activity).setSpeakerNames(id,
                                 SpeakerLabels.sameName(label.speaker, speakers, names), name);
                         String clean = TranscriptStore.sanitizeSpeakerName(name);
                         Toast.makeText(activity, clean.isEmpty()
                                 ? activity.getString(R.string.speaker_name_reset)
-                                : activity.getString(R.string.speaker_renamed, clean),
-                                Toast.LENGTH_SHORT).show();
+                                : activity.getString(remembered ? R.string.speaker_remembered
+                                        : R.string.speaker_renamed, clean),
+                                Toast.LENGTH_LONG).show();
                         onDone.run();
                     } catch (IOException e) {
                         toastError(activity, e);

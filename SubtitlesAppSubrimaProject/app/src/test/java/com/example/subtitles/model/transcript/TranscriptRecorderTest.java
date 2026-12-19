@@ -295,4 +295,86 @@ public class TranscriptRecorderTest {
         recorder.onSentence("c");
         assertEquals(2, store.list().size());
     }
+
+    private static final class FakeVoices implements TranscriptRecorder.Voices {
+        final java.util.Map<Integer, String> known = new java.util.TreeMap<>();
+        final List<String> calls = new ArrayList<>();
+        boolean broken;
+
+        @Override public java.util.Map<Integer, String> recognised() { return known; }
+        @Override public void save(String id) { calls.add("save " + id); }
+
+        @Override public boolean named(String id, boolean running,
+                                       java.util.Collection<Integer> numbers,
+                                       java.util.Map<Integer, String> before,
+                                       java.util.Map<Integer, String> after) throws IOException {
+            if (broken) throw new IOException("voice");
+            calls.add("named " + running + numbers + before + after);
+            return true;
+        }
+
+        @Override public void finished(String id, java.util.Map<Integer, String> names) {
+            calls.add("finished " + id + names);
+        }
+    }
+
+    @Test
+    public void recognisedPeopleAreNamedButNeverOverTheUser() throws Exception {
+        FakeVoices v = new FakeVoices();
+        recorder.setVoices(v);
+        recorder.begin();
+        recorder.onSentence("a", 1);
+        recorder.setSpeakerName(1, "Cô Lan");
+        v.known.put(1, "An");
+        v.known.put(2, "Bình");
+        recorder.onSentence("b", 2);
+        assertEquals("{1=Cô Lan, 2=Bình}", recorder.speakerNames().toString());
+        assertEquals("{1=Cô Lan, 2=Bình}", store.speakerNames(recorder.currentId()).toString());
+    }
+
+    @Test
+    public void voicesAreSavedForNewSpeakersAndNowAndThen() {
+        FakeVoices v = new FakeVoices();
+        recorder.setVoices(v);
+        recorder.begin();
+        recorder.onSentence("a", 1);
+        recorder.onSentence("b", 1);
+        assertEquals(1, v.calls.size());
+        recorder.onSentence("c", 2);
+        assertEquals(2, v.calls.size());
+        now.addAndGet(TranscriptRecorder.VOICE_SAVE_MILLIS);
+        recorder.onSentence("d", 1);
+        assertEquals(3, v.calls.size());
+        String first = recorder.currentId();
+        recorder.startNew();
+        assertEquals("finished " + first + "{}", v.calls.get(3));
+        recorder.onSentence("e", 1);
+        assertEquals("save " + recorder.currentId(), v.calls.get(4));
+    }
+
+    @Test
+    public void failedVoiceMemoryDoesNotUndoTheRename() throws Exception {
+        FakeVoices v = new FakeVoices();
+        recorder.setVoices(v);
+        recorder.begin();
+        recorder.onSentence("a", 1);
+        v.broken = true;
+        assertEquals(false, recorder.setSpeakerName(1, "An"));
+        assertEquals("{1=An}", recorder.speakerNames().toString());
+        assertEquals(1, errors.size());
+    }
+
+    @Test
+    public void renamingASavedSessionTellsBothNameSets() throws Exception {
+        FakeVoices v = new FakeVoices();
+        recorder.setVoices(v);
+        recorder.begin();
+        recorder.onSentence("a", 1);
+        String id = recorder.currentId();
+        recorder.finish();
+        v.calls.clear();
+        assertTrue(recorder.setSpeakerNames(id, java.util.Arrays.asList(1), "An"));
+        assertTrue(recorder.setSpeakerNames(id, java.util.Arrays.asList(1), "B"));
+        assertEquals("[named false[1]{}{1=An}, named false[1]{1=An}{1=B}]", v.calls.toString());
+    }
 }

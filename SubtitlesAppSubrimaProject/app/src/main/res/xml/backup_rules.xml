@@ -8,6 +8,7 @@
 <full-backup-content>
     <!-- Conversations stay on the phone. -->
     <exclude domain="file" path="transcripts/" />
+    <exclude domain="file" path="voices/" />
     <!--
    <include domain="sharedpref" path="."/>
    <exclude domain="sharedpref" path="device.xml"/>

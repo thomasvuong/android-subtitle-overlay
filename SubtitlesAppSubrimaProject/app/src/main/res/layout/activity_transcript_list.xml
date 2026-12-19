@@ -33,6 +33,16 @@
             android:textColor="#FFFFFF"
             android:textSize="28sp"
             android:textStyle="bold" />
+
+        <Button
+            android:id="@+id/btnVoices"
+            android:layout_width="wrap_content"
+            android:layout_height="48dp"
+            android:text="@string/voices_button"
+            android:textAllCaps="false"
+            android:textColor="#FFFFFF"
+            android:textSize="18sp"
+            android:backgroundTint="#333333" />
     </LinearLayout>
 
     <FrameLayout

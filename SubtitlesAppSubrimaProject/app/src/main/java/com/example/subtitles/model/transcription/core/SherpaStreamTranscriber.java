@@ -8,6 +8,7 @@ import android.util.Log;
 import com.example.subtitles.model.transcription.correction.transcriptSegment;
 import com.example.subtitles.model.transcription.speaker.SpeakerIdentifier;
 import com.example.subtitles.model.transcription.speaker.SpeakerTracker;
+import com.example.subtitles.model.transcription.speaker.VoiceMemory;
 import com.k2fsa.sherpa.onnx.FeatureConfig;
 import com.k2fsa.sherpa.onnx.OfflineModelConfig;
 import com.k2fsa.sherpa.onnx.OfflineRecognizer;
@@ -85,7 +86,7 @@ public class SherpaStreamTranscriber {
 
     /** A new subtitle session: speaker numbers start again. Call before the engine starts. */
     public void resetSpeakers() {
-        speakerTracker = new SpeakerTracker(); // a new object: a late old worker cannot touch it
+        speakerTracker = VoiceMemory.getInstance(context).newTracker(); // a new object: a late old worker cannot touch it
     }
 
     public void switchLanguageAsync(String lang) {

@@ -143,4 +143,54 @@ public class SpeakerTrackerTest {
         assertEquals(0, s.length);
         assertEquals(0, s.speechSamples);
     }
+
+    /** Unit vector at the given angle, so the cosine of two of them is easy to read. */
+    private static float[] at(double degrees) {
+        double r = Math.toRadians(degrees);
+        return new float[]{(float) Math.cos(r), (float) Math.sin(r)};
+    }
+
+    private static SpeakerTracker knowing(double degrees) {
+        return new SpeakerTracker(java.util.Arrays.asList(new KnownVoice("An", at(degrees))));
+    }
+
+    @Test
+    public void knownVoiceNeedsTheThreshold() {
+        SpeakerTracker near = knowing(0);
+        near.assign(at(69), 2f); // cos 0.358
+        assertEquals("{1=An}", near.recognised().toString());
+        SpeakerTracker far = knowing(0);
+        far.assign(at(70), 2f); // cos 0.342
+        assertEquals("{}", far.recognised().toString());
+    }
+
+    @Test
+    public void knownPersonIsNotSwallowedByASimilarStranger() {
+        SpeakerTracker t = knowing(0);
+        assertEquals(1, t.assign(at(75), 2f)); // cos 0.26 with An: a stranger
+        assertEquals(2, t.assign(at(10), 2f)); // cos 0.42 with the stranger, 0.98 with An
+        assertEquals("{2=An}", t.recognised().toString());
+    }
+
+    @Test
+    public void strangerIsSplitFromANamedPersonEarlier() {
+        SpeakerTracker unnamed = new SpeakerTracker();
+        unnamed.assign(at(0), 2f);
+        assertEquals(1, unnamed.assign(at(78), 2f)); // cos 0.21: in doubt, stays
+        SpeakerTracker named = new SpeakerTracker();
+        named.assign(at(0), 2f);
+        named.setName(java.util.Arrays.asList(1, 7), "An");
+        assertEquals(2, named.assign(at(78), 2f));
+        assertEquals("{1=An}", named.recognised().toString());
+    }
+
+    @Test
+    public void handedOutVoicesAreCopies() {
+        SpeakerTracker t = new SpeakerTracker();
+        t.assign(at(0), 2f);
+        t.voices().get(1)[0] = 99f;
+        t.voiceOf(java.util.Arrays.asList(1))[0] = 99f;
+        assertEquals(2f, t.voiceOf(java.util.Arrays.asList(1, 5))[0], 1e-4f);
+        assertEquals(null, t.voiceOf(java.util.Arrays.asList(5)));
+    }
 }
