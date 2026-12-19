@@ -109,6 +109,56 @@ public final class TranscriptStore {
         }
     }
 
+    /**
+     * Replaces the sentences {@code original} with {@code edited}. {@code original} must sit right
+     * before the newest {@code added} lines of the file; anything else means the caller is out of
+     * step with the file, and nothing is written.
+     */
+    public synchronized void replaceTail(String id, List<String> original, int added,
+                                         List<String> edited) throws IOException {
+        checkId(id);
+        if (!txt(id).isFile()) throw new FileNotFoundException("No such session: " + id);
+        List<Line> lines = readLines(txt(id));
+        int end = lines.size() - added;
+        int start = end - original.size();
+        if (start < 0) throw new IOException("Session changed while editing");
+        for (int i = 0; i < original.size(); i++) {
+            if (!sanitizeText(original.get(i)).trim().equals(lines.get(start + i).text.trim())) {
+                throw new IOException("Session changed while editing");
+            }
+        }
+        List<Line> out = new ArrayList<>(lines.subList(0, start));
+        out.addAll(withTimes(lines.subList(start, end), edited, parseStart(id)));
+        out.addAll(lines.subList(end, lines.size()));
+
+        StringBuilder sb = new StringBuilder();
+        for (Line l : out) sb.append(l.millis).append('\t').append(l.text).append('\n');
+        File tmp = new File(dir, id + ".tmp");
+        try (FileOutputStream os = new FileOutputStream(tmp, false)) {
+            os.write(sb.toString().getBytes(StandardCharsets.UTF_8));
+        }
+        if (!tmp.renameTo(txt(id))) throw new IOException("Cannot replace session");
+    }
+
+    /** Untouched sentences keep their time; changed ones take the time of the line they replace. */
+    private static List<Line> withTimes(List<Line> old, List<String> edited, long fallback) {
+        int limit = Math.min(old.size(), edited.size());
+        int head = 0;
+        while (head < limit && old.get(head).text.trim().equals(edited.get(head))) head++;
+        int tail = 0;
+        while (tail < limit - head && old.get(old.size() - 1 - tail).text.trim()
+                .equals(edited.get(edited.size() - 1 - tail))) tail++;
+        List<Line> out = new ArrayList<>();
+        for (int i = 0; i < edited.size(); i++) {
+            int from = i >= edited.size() - tail ? old.size() - (edited.size() - i)
+                    : Math.min(i, old.size() - tail - 1);
+            long time = from >= 0 ? old.get(from).millis
+                    : old.isEmpty() ? fallback : old.get(0).millis;
+            out.add(new Line(time, sanitizeText(edited.get(i))));
+        }
+        return out;
+    }
+
     /** Sets the custom name; a blank name removes it so the date name is used again. */
     public synchronized void rename(String id, String name) throws IOException {
         checkId(id);

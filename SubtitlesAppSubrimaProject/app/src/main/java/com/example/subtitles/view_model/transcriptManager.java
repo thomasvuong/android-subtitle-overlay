@@ -6,6 +6,7 @@ import android.content.Context;
 import android.content.SharedPreferences;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.PowerManager;
 import android.util.Log;
 
 import androidx.annotation.NonNull;
@@ -51,6 +52,9 @@ public class transcriptManager {
 
     /// Application context
     private final Context context;
+
+    /// Held while running so recognition keeps up when the screen is switched off
+    private final PowerManager.WakeLock wakeLock;
 
     /// Captures the audio from the device
     private final StreamAudioCapturer capturer;
@@ -108,6 +112,9 @@ public class transcriptManager {
         this.googleLangMap = googleLangMap;
         this.context = context.getApplicationContext();
         this.running = new AtomicBoolean(false);
+        this.wakeLock = this.context.getSystemService(PowerManager.class)
+                .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "subrima:captions");
+        this.wakeLock.setReferenceCounted(false);
         this.dictionary = Dictionary.getInstance();
         // Initialize audio capture
         this.capturer = StreamAudioCapturer.getInstance(context, sampleRate);
@@ -191,8 +198,8 @@ public class transcriptManager {
                     if (whisperCorrection) {
                         histText = dictionary.getCorrection(srcLang, histText);
                     }
-                    com.example.subtitles.view.overlay.SubtitleOverlayService.appendHistory(histText);
                     TranscriptRecorder.getInstance(context).onSentence(histText);
+                    com.example.subtitles.view.overlay.SubtitleOverlayService.appendHistory(histText);
                 }
                 // Only relevant when Whisper-based correction is enabled
                 if (!whisperCorrection) return;
@@ -396,6 +403,7 @@ public class transcriptManager {
             Log.i(TAG, "Already running");
             return false;
         }
+        wakeLock.acquire(); // released in stop(); a session has no known maximum length
         TranscriptRecorder.getInstance(context).begin();
         setParmeters();
         startEngine(srcLang);
@@ -415,6 +423,7 @@ public class transcriptManager {
             return;
         }
 
+        if (wakeLock.isHeld()) wakeLock.release();
         capturer.stop(false);
         transcriber.stop();
         sherpa.stop();

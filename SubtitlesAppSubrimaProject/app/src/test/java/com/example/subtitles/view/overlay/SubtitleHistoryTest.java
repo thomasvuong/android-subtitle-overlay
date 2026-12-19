@@ -78,4 +78,34 @@ public class SubtitleHistoryTest {
         assertEquals("anh", SubtitleHistory.liveRemainderAgainst(
                 Arrays.asList("Hôm nay trời đẹp."), "TRỜI ĐẸP anh"));
     }
+
+    @Test
+    public void replaceSessionKeepsEarlierSessionAndNewLines() {
+        SubtitleHistory h = new SubtitleHistory();
+        h.append("cũ");
+        h.startSession();
+        h.append("a");
+        h.append("b");
+        assertEquals(Arrays.asList("a", "b"), h.sessionLines());
+        h.append("mới");
+        h.replaceSession(Arrays.asList("A"), 1);
+        assertEquals(Arrays.asList("cũ", "A", "mới"), h.lines());
+        assertEquals(Arrays.asList("A", "mới"), h.sessionLines());
+    }
+
+    @Test
+    public void editingDoesNotBringRecognizedWordsBackAsLiveText() {
+        SubtitleHistory h = new SubtitleHistory();
+        h.append("hôm nay trời đẹp");
+        h.replaceSession(Arrays.asList("Hôm nay mưa"), 0);
+        assertEquals("quá", SubtitleHistory.liveRemainderAgainst(h.recentRaw(), "trời đẹp quá"));
+    }
+
+    @Test
+    public void sessionNeverExceedsTheCap() {
+        SubtitleHistory h = new SubtitleHistory();
+        for (int i = 0; i < SubtitleHistory.MAX_LINES + 5; i++) h.append("c" + i);
+        assertEquals(SubtitleHistory.MAX_LINES, h.sessionLines().size());
+    }
+
 }

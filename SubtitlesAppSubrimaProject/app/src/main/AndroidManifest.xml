@@ -25,6 +25,9 @@
     <!-- Allows media playback to run in foreground services -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
 
+    <!-- Keeps captions being recognized while the screen is off -->
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+
     <!-- Enables network access for fetching subtitles or remote communication -->
     <uses-permission android:name="android.permission.INTERNET" />
 

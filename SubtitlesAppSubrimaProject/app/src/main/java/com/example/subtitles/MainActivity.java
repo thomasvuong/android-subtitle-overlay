@@ -2,6 +2,7 @@ package com.example.subtitles;
 
 import android.Manifest;
 import android.app.Activity;
+import android.app.KeyguardManager;
 import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
@@ -14,9 +15,13 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.PowerManager;
 import android.provider.Settings;
 import android.util.Log;
+import android.view.View;
 import android.widget.ImageButton;
+import android.widget.ScrollView;
+import android.widget.TextView;
 import android.widget.Toast;
 
 import androidx.core.app.ActivityCompat;
@@ -619,11 +624,39 @@ public class MainActivity extends AppCompatActivity {
         super.onStart();
         autoStartGate.onStart();
         tryAutoStart();
+        IntentFilter lock = new IntentFilter(Intent.ACTION_SCREEN_ON);
+        lock.addAction(Intent.ACTION_SCREEN_OFF);
+        lock.addAction(Intent.ACTION_USER_PRESENT);
+        registerReceiver(lockStateReceiver, lock);
+        updateLockCaptions();
+    }
+
+    private final BroadcastReceiver lockStateReceiver = new BroadcastReceiver() {
+        @Override
+        public void onReceive(Context context, Intent intent) {
+            updateLockCaptions();
+        }
+    };
+
+    /** While the phone is locked the overlay window is hidden by Android, so show the captions here. */
+    private void updateLockCaptions() {
+        ScrollView panel = findViewById(R.id.lockCaptions);
+        TextView text = findViewById(R.id.lockCaptionsText);
+        boolean show = running && getSystemService(KeyguardManager.class).isKeyguardLocked();
+        panel.setVisibility(show ? View.VISIBLE : View.GONE);
+        SubtitleOverlayService.setLockScreenMirror(!show ? null : captions -> {
+            text.setText(captions);
+            panel.post(() -> panel.scrollTo(0, text.getBottom())); // at once, no scroll animation
+        });
     }
 
     @Override
     protected void onStop() {
+        // Switching the screen off and on is not opening the app: "Tắt" must stay off.
+        if (!getSystemService(PowerManager.class).isInteractive()) autoStartGate.markChildLaunch();
         autoStartGate.onStop();
+        unregisterReceiver(lockStateReceiver);
+        SubtitleOverlayService.setLockScreenMirror(null);
         super.onStop();
     }
 
@@ -749,6 +782,8 @@ public class MainActivity extends AppCompatActivity {
         try {
             pipeline.start();
             mainButton.setImageResource(R.drawable.turn_off);
+            setShowWhenLocked(true); // captions reappear with the screen, before unlocking
+            updateLockCaptions();
             pipeline.setListener(new MainPipeline.Listener() {
                 @Override
                 public void onLanguageDetected(String lang) {
@@ -786,6 +821,8 @@ public class MainActivity extends AppCompatActivity {
         Log.d(TAG, "stopTranscription()");
         if(!running) return;
         running = false;
+        setShowWhenLocked(false);
+        updateLockCaptions();
         if (pipeline == null) return;
         mainButton.setImageResource(R.drawable.turn_on);
         try {

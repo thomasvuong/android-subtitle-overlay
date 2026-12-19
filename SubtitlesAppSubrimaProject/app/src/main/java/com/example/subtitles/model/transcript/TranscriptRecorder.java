@@ -32,6 +32,7 @@ public final class TranscriptRecorder {
     private final LongSupplier clock;
 
     private boolean active;
+    private int sessionNumber;
     private long startMillis;
     private String currentId;
     private String pendingName = "";
@@ -64,6 +65,7 @@ public final class TranscriptRecorder {
 
     public synchronized void begin() {
         active = true;
+        sessionNumber++;
         startMillis = clock.getAsLong();
         currentId = null;
         pendingName = "";
@@ -94,6 +96,29 @@ public final class TranscriptRecorder {
                 sink.onError(e);
             }
         }
+    }
+
+    /** Changes every time a new session begins. */
+    public synchronized int sessionNumber() {
+        return sessionNumber;
+    }
+
+    /** Null until the first sentence of the session is saved. */
+    public synchronized String currentId() {
+        return currentId;
+    }
+
+    /** Saves sentences the user typed or pasted before anything was recognized. */
+    public synchronized void addTyped(java.util.List<String> lines) throws IOException {
+        if (lines.isEmpty()) return;
+        long now = clock.getAsLong();
+        String id = currentId;
+        if (id == null) {
+            id = store.create(active ? startMillis : now);
+            if (!pendingName.isEmpty()) store.rename(id, pendingName);
+            if (active) currentId = id;
+        }
+        for (String line : lines) store.append(id, now, line);
     }
 
     /** Names the current session now, or as soon as its file exists. */

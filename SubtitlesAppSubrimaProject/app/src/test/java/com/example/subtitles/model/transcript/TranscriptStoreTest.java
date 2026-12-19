@@ -177,4 +177,60 @@ public class TranscriptStoreTest {
         assertEquals("Thứ Bảy, 19/12/2026",
                 TranscriptStore.dayLabel(at(2026, 12, 19, 9, 0, 0), at(2026, 12, 25, 9, 0, 0), ZONE));
     }
+
+    private static List<String> texts(List<TranscriptStore.Line> lines) {
+        List<String> out = new java.util.ArrayList<>();
+        for (TranscriptStore.Line l : lines) out.add(l.text);
+        return out;
+    }
+
+    private String fiveLines(long t) throws Exception {
+        String id = store.create(t);
+        for (int i = 0; i < 5; i++) store.append(id, t + i, "câu " + i);
+        return id;
+    }
+
+    @Test
+    public void replaceTailKeepsOlderAndNewerLinesAndTimes() throws Exception {
+        long t = at(2026, 12, 19, 8, 0, 0);
+        String id = fiveLines(t);
+        // the screen shows lines 1..3, line 4 arrived while editing, line 0 was cleared earlier
+        store.replaceTail(id, java.util.Arrays.asList("câu 1", "câu 2", "câu 3"), 1,
+                java.util.Arrays.asList("câu 1", "đã sửa", "câu 3"));
+        List<TranscriptStore.Line> lines = store.read(id);
+        assertEquals(java.util.Arrays.asList("câu 0", "câu 1", "đã sửa", "câu 3", "câu 4"), texts(lines));
+        for (int i = 0; i < 5; i++) assertEquals(t + i, lines.get(i).millis);
+    }
+
+    @Test
+    public void replaceTailCanDeleteAndAddLines() throws Exception {
+        long t = at(2026, 12, 19, 8, 0, 0);
+        String id = fiveLines(t);
+        store.replaceTail(id, java.util.Arrays.asList("câu 3", "câu 4"), 0,
+                java.util.Arrays.asList("câu 4"));
+        List<TranscriptStore.Line> lines = store.read(id);
+        assertEquals(java.util.Arrays.asList("câu 0", "câu 1", "câu 2", "câu 4"), texts(lines));
+        assertEquals(t + 4, lines.get(3).millis);
+        store.replaceTail(id, java.util.Arrays.asList("câu 4"), 0,
+                java.util.Arrays.asList("câu 4", "thêm\ttab"));
+        assertEquals(java.util.Arrays.asList("câu 0", "câu 1", "câu 2", "câu 4", "thêm tab"),
+                texts(store.read(id)));
+        store.replaceTail(id, java.util.Arrays.asList("câu 4", "thêm tab"), 0,
+                java.util.Collections.<String>emptyList());
+        assertEquals(3, store.read(id).size());
+        assertEquals(1, store.list().size());
+    }
+
+    @Test
+    public void replaceTailRefusesWhenFileDiffers() throws Exception {
+        String id = fiveLines(at(2026, 12, 19, 8, 0, 0));
+        try {
+            store.replaceTail(id, java.util.Arrays.asList("khác"), 0, java.util.Arrays.asList("x"));
+            fail("expected IOException");
+        } catch (java.io.IOException expected) {
+            assertEquals(5, store.read(id).size());
+            assertEquals("câu 4", store.read(id).get(4).text);
+        }
+    }
+
 }

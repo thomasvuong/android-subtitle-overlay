@@ -137,4 +137,24 @@ public class TranscriptRecorderTest {
         recorder.onSentence("c");
         assertEquals(2, errors.size());
     }
+
+    @Test
+    public void typedTextCreatesTheSessionFileAndSpeechContinuesInIt() throws Exception {
+        recorder.begin();
+        recorder.addTyped(java.util.Arrays.asList("gõ một", "gõ hai"));
+        recorder.onSentence("nói ba");
+        assertEquals(1, store.list().size());
+        assertEquals(3, store.list().get(0).lineCount);
+        assertEquals(store.list().get(0).id, recorder.currentId());
+    }
+
+    @Test
+    public void typedTextAfterTheSessionEndedIsStillSaved() throws Exception {
+        recorder.begin();
+        recorder.finish();
+        recorder.addTyped(java.util.Arrays.asList("gõ"));
+        assertEquals(1, store.list().size());
+        assertEquals(null, recorder.currentId());
+    }
+
 }

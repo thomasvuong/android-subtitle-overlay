@@ -4,7 +4,10 @@ import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.Service;
+import android.content.BroadcastReceiver;
+import android.content.Context;
 import android.content.Intent;
+import android.content.IntentFilter;
 import android.graphics.PixelFormat;
 import android.os.Build;
 import android.os.Handler;
@@ -23,6 +26,7 @@ import android.view.inputmethod.InputMethodManager;
 import android.widget.EditText;
 import android.widget.Toast;
 import java.io.IOException;
+import java.util.function.Consumer;
 import com.example.subtitles.model.transcript.TranscriptRecorder;
 import android.graphics.Typeface;
 import android.text.SpannableStringBuilder;
@@ -72,11 +76,20 @@ public class SubtitleOverlayService extends Service {
     private Button btnClear;
     private Button btnOff;
     private Button btnSave;
+    private Button btnEdit;
     private View nameRow;
     private EditText nameInput;
     private boolean nameRowOpen = false;
     private int originalFlags;
     private int originalSoftInputMode;
+    // Editing the running session's sentences; recognition goes on meanwhile
+    private static final float EDITING_HEIGHT = 0.55f;
+    private CaptionEditor editor;
+    private boolean editing = false;
+    private java.util.List<String> editOriginal;
+    private String editId;
+    private int addedWhileEditing;
+    private int shownSession = -1;
     private static final int HISTORY_COLOR = 0xFFE0E0E0;
     private static final int LIVE_COLOR = 0xFF64B5F6;
     private ScrollView historyScroll;
@@ -138,13 +151,19 @@ public class SubtitleOverlayService extends Service {
     public static void appendHistory(String sentence) {
         if (sentence == null || sentence.trim().isEmpty()) return;
         final SubtitleOverlayService svc = instance;
-        if (svc != null) {
-            svc.handler.post(() -> svc.addHistory(sentence));
-        }
+        if (svc == null) return;
+        // Run in step with the saved file when already on the main thread: editing relies on it
+        if (Looper.myLooper() == Looper.getMainLooper()) svc.addHistory(sentence);
+        else svc.handler.post(() -> svc.addHistory(sentence));
     }
 
     private void addHistory(String sentence) {
+        syncSession();
         history.append(sentence);
+        if (editing) {
+            addedWhileEditing++;
+            if (editId == null) editId = TranscriptRecorder.getInstance(this).currentId();
+        }
         refreshHistory();
         renderLive();
     }
@@ -168,12 +187,19 @@ public class SubtitleOverlayService extends Service {
 
     /** Finalized lines in grey, then the in-progress remainder (blue, bold) as the last paragraph. */
     private void renderHistory(boolean stick) {
+        historyText.setText(buildCaptions());
+        if (stick) {
+            historyScroll.post(() -> historyScroll.fullScroll(View.FOCUS_DOWN));
+        }
+    }
+
+    private SpannableStringBuilder buildCaptions() {
         SpannableStringBuilder sb = new SpannableStringBuilder();
         sb.append(history.joined().replace("\n", "\n\n"));
         sb.setSpan(new ForegroundColorSpan(HISTORY_COLOR), 0, sb.length(),
                 Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
         String rest = liveText == null ? "" : liveText;
-        rest = SubtitleHistory.liveRemainderAgainst(history.lines(), rest).trim();
+        rest = SubtitleHistory.liveRemainderAgainst(history.recentRaw(), rest).trim();
         if (!rest.isEmpty()) {
             if (sb.length() > 0) sb.append("\n\n");
             int start = sb.length();
@@ -183,19 +209,31 @@ public class SubtitleOverlayService extends Service {
             sb.setSpan(new StyleSpan(Typeface.BOLD), start, sb.length(),
                     Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
         }
-        historyText.setText(sb);
-        if (stick) {
-            historyScroll.post(() -> historyScroll.fullScroll(View.FOCUS_DOWN));
-        }
+        return sb;
+    }
+
+    // Android hides overlay windows while the phone is locked; MainActivity draws this text itself then
+    private static Consumer<CharSequence> lockScreenMirror;
+
+    /** Main thread. Sends every caption change to the given view updater; null stops it. */
+    public static void setLockScreenMirror(Consumer<CharSequence> mirror) {
+        lockScreenMirror = mirror;
+        if (instance != null) instance.updateMirror();
+    }
+
+    private void updateMirror() {
+        if (lockScreenMirror != null) lockScreenMirror.accept(buildCaptions());
     }
 
     private void renderLive() {
-        if (expanded) {
+        updateMirror();
+        if (expanded && !editing) {
             overlayText.setVisibility(View.GONE);
             refreshHistory(); // the live remainder is the blue last paragraph of the history
             return;
         }
         String shown = liveText == null ? "" : liveText;
+        if (editing) shown = SubtitleHistory.liveRemainderAgainst(history.recentRaw(), shown).trim();
         overlayText.setVisibility(View.VISIBLE);
         String wrapped = (isRTL(shown) ? RLE : LRE) + shown + PDF;
         try {
@@ -222,7 +260,9 @@ public class SubtitleOverlayService extends Service {
 
     private void applyExpandedGeometry() {
         params.width = WindowManager.LayoutParams.MATCH_PARENT;
-        params.height = Math.max(dp(200), screenHeight - dp(EXPANDED_BOTTOM_RESERVE_DP));
+        params.height = editing
+                ? (int) (screenHeight * EDITING_HEIGHT) // leaves room for the keyboard
+                : Math.max(dp(200), screenHeight - dp(EXPANDED_BOTTOM_RESERVE_DP));
         params.y = 0;
     }
 
@@ -237,6 +277,7 @@ public class SubtitleOverlayService extends Service {
             historyScroll.setVisibility(View.VISIBLE);
             btnClear.setVisibility(View.VISIBLE);
             btnSave.setVisibility(View.VISIBLE);
+            btnEdit.setVisibility(View.VISIBLE);
             btnToggle.setText(R.string.overlay_collapse);
             overlayText.setTypeface(Typeface.DEFAULT_BOLD);
             overlayText.setMaxLines(Integer.MAX_VALUE);
@@ -244,6 +285,8 @@ public class SubtitleOverlayService extends Service {
             historyScroll.post(() -> historyScroll.fullScroll(View.FOCUS_DOWN));
         } else {
             closeNameRow();
+            commitEdit();
+            endEdit();
             expanded = false;
             params.height = WindowManager.LayoutParams.WRAP_CONTENT;
             boolean landscape = getResources().getConfiguration().orientation
@@ -254,6 +297,7 @@ public class SubtitleOverlayService extends Service {
             historyScroll.setVisibility(View.GONE);
             btnClear.setVisibility(View.GONE);
             btnSave.setVisibility(View.GONE);
+            btnEdit.setVisibility(View.GONE);
             btnToggle.setText(R.string.overlay_expand);
             overlayText.setTypeface(Typeface.DEFAULT);
             overlayText.setMaxLines(4);
@@ -277,13 +321,9 @@ public class SubtitleOverlayService extends Service {
      * the row is open.
      */
     private void openNameRow() {
-        if (nameRowOpen || !expanded) return;
+        if (nameRowOpen || editing || !expanded) return;
         nameRowOpen = true;
-        originalFlags = params.flags;
-        originalSoftInputMode = params.softInputMode;
-        params.flags = (params.flags & ~WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE)
-                | WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL;
-        params.softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING;
+        takeKeyboardFocus();
         nameInput.setText(TranscriptRecorder.getInstance(this).currentName());
         nameInput.setSelection(nameInput.getText().length());
         nameRow.setVisibility(View.VISIBLE);
@@ -300,12 +340,93 @@ public class SubtitleOverlayService extends Service {
     private void closeNameRow() {
         if (!nameRowOpen) return;
         nameRowOpen = false;
-        InputMethodManager imm = getSystemService(InputMethodManager.class);
-        if (imm != null) imm.hideSoftInputFromWindow(nameInput.getWindowToken(), 0);
         nameInput.clearFocus();
         nameRow.setVisibility(View.GONE);
+        releaseKeyboardFocus();
+        pushLayout();
+    }
+
+    private void takeKeyboardFocus() {
+        originalFlags = params.flags;
+        originalSoftInputMode = params.softInputMode;
+        params.flags = (params.flags & ~WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE)
+                | WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL;
+        params.softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING;
+    }
+
+    private void releaseKeyboardFocus() {
+        InputMethodManager imm = getSystemService(InputMethodManager.class);
+        if (imm != null) imm.hideSoftInputFromWindow(overlayView.getWindowToken(), 0);
         params.flags = originalFlags;
         params.softInputMode = originalSoftInputMode;
+    }
+
+    /** A new recording session started: lines still on screen belong to an earlier saved file. */
+    private void syncSession() {
+        int current = TranscriptRecorder.getInstance(this).sessionNumber();
+        if (current == shownSession) return;
+        shownSession = current;
+        history.startSession();
+    }
+
+    private void openEditor() {
+        if (editing || !expanded) return;
+        closeNameRow();
+        syncSession();
+        editing = true;
+        addedWhileEditing = 0;
+        editOriginal = history.sessionLines();
+        editId = TranscriptRecorder.getInstance(this).currentId();
+        takeKeyboardFocus();
+        applyExpandedGeometry();
+        headerRow.setVisibility(View.GONE);
+        historyScroll.setVisibility(View.GONE);
+        overlayText.setLines(2); // fixed height, so the text being edited does not jump
+        overlayText.setTextColor(LIVE_COLOR);
+        editor.open(editOriginal);
+        renderLive();
+        pushLayout();
+    }
+
+    /** Writes the edit to the saved file and the screen; false when the file could not be written. */
+    private boolean commitEdit() {
+        if (!editing) return true;
+        java.util.List<String> edited = editor.lines();
+        if (edited.equals(editOriginal)) return true;
+        try {
+            TranscriptRecorder recorder = TranscriptRecorder.getInstance(this);
+            if (editId != null) {
+                recorder.store().replaceTail(editId, editOriginal, addedWhileEditing, edited);
+            } else {
+                recorder.addTyped(edited);
+            }
+        } catch (IOException e) {
+            Log.e(TAG, "Could not save edit", e);
+            Toast.makeText(this, getString(R.string.overlay_edit_failed, e.getMessage()),
+                    Toast.LENGTH_LONG).show();
+            return false;
+        }
+        history.replaceSession(edited, addedWhileEditing);
+        Log.d(TAG, "edit saved: " + editOriginal.size() + " -> " + edited.size()
+                + " lines, added meanwhile " + addedWhileEditing);
+        Toast.makeText(this, R.string.overlay_edit_saved, Toast.LENGTH_SHORT).show();
+        return true;
+    }
+
+    /** Leaves editing without saving (call {@link #commitEdit} first to keep the changes). */
+    private void endEdit() {
+        if (!editing) return;
+        editing = false;
+        releaseKeyboardFocus();
+        editor.close();
+        headerRow.setVisibility(View.VISIBLE);
+        historyScroll.setVisibility(View.VISIBLE);
+        overlayText.setTextColor(0xFFFFFFFF);
+        overlayText.setMinLines(0);
+        overlayText.setMaxLines(Integer.MAX_VALUE);
+        applyExpandedGeometry();
+        renderLive();
+        renderHistory(true);
         pushLayout();
     }
 
@@ -377,6 +498,25 @@ public class SubtitleOverlayService extends Service {
         renderLive();
     }
 
+    private final BroadcastReceiver screenOnReceiver = new BroadcastReceiver() {
+        @Override
+        public void onReceive(Context context, Intent intent) {
+            catchUp();
+        }
+    };
+
+    /**
+     * Screen is back on: show the newest words at once (no minimum display time) and jump to the
+     * newest line, since layout may not have run while the screen was off.
+     */
+    private void catchUp() {
+        if (!overlayVisible) return;
+        handler.removeCallbacks(applyRunnable);
+        applyPendingSubtitle();
+        if (expanded && !editing) renderHistory(true);
+        Log.d(TAG, "catchUp: history=" + history.lines().size() + ", live=" + !liveText.isEmpty());
+    }
+
     /**
      * Resets pending text state.
      */
@@ -443,6 +583,11 @@ public class SubtitleOverlayService extends Service {
         btnClear = overlayView.findViewById(R.id.overlay_btn_clear);
         btnOff = overlayView.findViewById(R.id.overlay_btn_off);
         btnSave = overlayView.findViewById(R.id.overlay_btn_save);
+        btnEdit = overlayView.findViewById(R.id.overlay_btn_edit);
+        btnEdit.setOnClickListener(v -> openEditor());
+        editor = new CaptionEditor(overlayView, () -> {
+            if (commitEdit()) endEdit();
+        }, this::endEdit);
         nameRow = overlayView.findViewById(R.id.overlay_name_row);
         nameInput = overlayView.findViewById(R.id.overlay_name_input);
         historyScroll = overlayView.findViewById(R.id.overlay_history_scroll);
@@ -493,6 +638,7 @@ public class SubtitleOverlayService extends Service {
                         WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY :
                         WindowManager.LayoutParams.TYPE_PHONE,
                 WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+                        | WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON // only while the overlay is shown
                         | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
                         | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
                 PixelFormat.TRANSLUCENT
@@ -505,6 +651,10 @@ public class SubtitleOverlayService extends Service {
         compactY = initialOffsetPx;
         // Attach vertical drag behavior to the header row only
         makeDraggableVertical(headerRow, params, dm);
+
+        IntentFilter screen = new IntentFilter(Intent.ACTION_SCREEN_ON);
+        screen.addAction(Intent.ACTION_USER_PRESENT);
+        registerReceiver(screenOnReceiver, screen);
     }
 
     /**
@@ -547,7 +697,10 @@ public class SubtitleOverlayService extends Service {
     @Override
     public void onDestroy() {
         super.onDestroy();
+        unregisterReceiver(screenOnReceiver);
         closeNameRow();
+        commitEdit();
+        endEdit();
         handler.removeCallbacksAndMessages(null);
         if (overlayVisible && overlayView.getParent() != null) {
             try {

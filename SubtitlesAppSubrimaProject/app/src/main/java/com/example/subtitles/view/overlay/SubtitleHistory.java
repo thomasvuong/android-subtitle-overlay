@@ -12,6 +12,10 @@ public class SubtitleHistory {
     public static final int MAX_LINES = 300;
 
     private final LinkedList<String> items = new LinkedList<>();
+    /// Last sentences exactly as recognized: live text overlaps these even after the user edits them
+    private final LinkedList<String> recentRaw = new LinkedList<>();
+    /// How many of the newest items belong to the running session
+    private int sessionSize = 0;
 
     /** Appends a sentence; blank input is ignored; oldest lines are dropped past the cap. */
     public void append(String sentence) {
@@ -19,11 +23,46 @@ public class SubtitleHistory {
         String s = sentence.trim();
         if (s.isEmpty()) return;
         items.addLast(s);
+        sessionSize++;
+        recentRaw.addLast(s);
+        while (recentRaw.size() > OVERLAP_LINES) recentRaw.removeFirst();
+        trim();
+    }
+
+    private void trim() {
         while (items.size() > MAX_LINES) items.removeFirst();
+        sessionSize = Math.min(sessionSize, items.size());
     }
 
     public void clear() {
         items.clear();
+        recentRaw.clear();
+        sessionSize = 0;
+    }
+
+    /** Lines already shown stay on screen but no longer belong to the running session. */
+    public void startSession() {
+        sessionSize = 0;
+    }
+
+    public List<String> sessionLines() {
+        return new ArrayList<>(items.subList(items.size() - sessionSize, items.size()));
+    }
+
+    public List<String> recentRaw() {
+        return new ArrayList<>(recentRaw);
+    }
+
+    /** Replaces the session's lines with {@code edited}, keeping the newest {@code added} ones. */
+    public void replaceSession(List<String> edited, int added) {
+        List<String> session = sessionLines();
+        List<String> kept = session.subList(session.size() - Math.min(added, session.size()),
+                session.size());
+        for (int i = 0; i < session.size(); i++) items.removeLast();
+        items.addAll(edited);
+        items.addAll(kept);
+        sessionSize = edited.size() + kept.size();
+        trim();
     }
 
     public List<String> lines() {

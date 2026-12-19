@@ -28,6 +28,8 @@
 
             <Button
                 android:id="@+id/overlay_btn_toggle"
+                android:paddingHorizontal="8dp"
+                android:maxLines="1"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:minHeight="48dp"
@@ -45,6 +47,8 @@
 
             <Button
                 android:id="@+id/overlay_btn_clear"
+                android:paddingHorizontal="8dp"
+                android:maxLines="1"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:minHeight="48dp"
@@ -57,7 +61,25 @@
                 android:text="@string/overlay_clear" />
 
             <Button
+                android:id="@+id/overlay_btn_edit"
+                android:paddingHorizontal="8dp"
+                android:maxLines="1"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="6dp"
+                android:minHeight="48dp"
+                android:minWidth="48dp"
+                android:textSize="18sp"
+                android:textAllCaps="false"
+                android:textColor="#FFFFFF"
+                android:backgroundTint="#333333"
+                android:visibility="gone"
+                android:text="@string/overlay_edit" />
+
+            <Button
                 android:id="@+id/overlay_btn_save"
+                android:paddingHorizontal="8dp"
+                android:maxLines="1"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginStart="8dp"
@@ -72,6 +94,8 @@
 
             <Button
                 android:id="@+id/overlay_btn_off"
+                android:paddingHorizontal="8dp"
+                android:maxLines="1"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginStart="8dp"
@@ -134,6 +158,141 @@
                 android:backgroundTint="#333333"
                 android:text="@string/overlay_name_cancel" />
         </LinearLayout>
+
+        <!-- Editing: replaces the header and the history; recognition goes on in overlay_text below. -->
+        <com.example.subtitles.view.overlay.EditorPanel
+            android:id="@+id/overlay_editor"
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="1"
+            android:orientation="vertical"
+            android:visibility="gone">
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="horizontal">
+
+                <Button
+                    android:id="@+id/overlay_edit_cancel"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:layout_marginStart="0dp"
+                    android:minHeight="48dp"
+                    android:minWidth="0dp"
+                    android:paddingHorizontal="2dp"
+                    android:maxLines="1"
+                    android:textSize="16sp"
+                    android:textAllCaps="false"
+                    android:textColor="#FFFFFF"
+                    android:backgroundTint="#333333"
+                    android:text="@string/overlay_name_cancel" />
+
+                <Button
+                    android:id="@+id/overlay_edit_done"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:layout_marginStart="6dp"
+                    android:minHeight="48dp"
+                    android:minWidth="0dp"
+                    android:paddingHorizontal="2dp"
+                    android:maxLines="1"
+                    android:textSize="16sp"
+                    android:textAllCaps="false"
+                    android:textColor="#FFFFFF"
+                    android:backgroundTint="#2E7D32"
+                    android:text="@string/overlay_edit_done" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="horizontal">
+
+                <Button
+                    android:id="@+id/overlay_edit_all"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:layout_marginStart="0dp"
+                    android:minHeight="48dp"
+                    android:minWidth="0dp"
+                    android:paddingHorizontal="2dp"
+                    android:maxLines="1"
+                    android:textSize="16sp"
+                    android:textAllCaps="false"
+                    android:textColor="#FFFFFF"
+                    android:backgroundTint="#333333"
+                    android:text="@string/overlay_edit_all" />
+
+                <Button
+                    android:id="@+id/overlay_edit_copy"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:layout_marginStart="6dp"
+                    android:minHeight="48dp"
+                    android:minWidth="0dp"
+                    android:paddingHorizontal="2dp"
+                    android:maxLines="1"
+                    android:textSize="16sp"
+                    android:textAllCaps="false"
+                    android:textColor="#FFFFFF"
+                    android:backgroundTint="#333333"
+                    android:text="@string/overlay_edit_copy" />
+
+                <Button
+                    android:id="@+id/overlay_edit_paste"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:layout_marginStart="6dp"
+                    android:minHeight="48dp"
+                    android:minWidth="0dp"
+                    android:paddingHorizontal="2dp"
+                    android:maxLines="1"
+                    android:textSize="16sp"
+                    android:textAllCaps="false"
+                    android:textColor="#FFFFFF"
+                    android:backgroundTint="#333333"
+                    android:text="@string/overlay_edit_paste" />
+
+                <Button
+                    android:id="@+id/overlay_edit_delete"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:layout_marginStart="6dp"
+                    android:minHeight="48dp"
+                    android:minWidth="0dp"
+                    android:paddingHorizontal="2dp"
+                    android:maxLines="1"
+                    android:textSize="16sp"
+                    android:textAllCaps="false"
+                    android:textColor="#FFFFFF"
+                    android:backgroundTint="#B71C1C"
+                    android:text="@string/overlay_clear" />
+            </LinearLayout>
+
+            <EditText
+                android:id="@+id/overlay_edit_input"
+                android:layout_width="match_parent"
+                android:layout_height="0dp"
+                android:layout_weight="1"
+                android:padding="8dp"
+                android:gravity="top|start"
+                android:background="#22FFFFFF"
+                android:inputType="textMultiLine|textCapSentences"
+                android:imeOptions="flagNoExtractUi"
+                android:scrollbars="vertical"
+                android:textSize="28sp"
+                android:lineSpacingExtra="4dp"
+                android:textColor="#FFFFFF"
+                android:textColorHint="#9E9E9E"
+                android:hint="@string/overlay_edit_hint" />
+        </com.example.subtitles.view.overlay.EditorPanel>
 
         <ScrollView
             android:id="@+id/overlay_history_scroll"

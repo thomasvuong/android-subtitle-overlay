@@ -28,6 +28,17 @@
     <string name="overlay_clear">Xoá</string>
     <string name="overlay_off">Tắt</string>
     <string name="overlay_save">Lưu</string>
+    <string name="overlay_edit">Sửa</string>
+    <string name="overlay_edit_done">Xong</string>
+    <string name="overlay_edit_all">Chọn hết</string>
+    <string name="overlay_edit_copy">Sao chép</string>
+    <string name="overlay_edit_paste">Dán</string>
+    <string name="overlay_edit_hint">Chạm vào đây để gõ hoặc dán chữ</string>
+    <string name="overlay_edit_saved">Đã lưu phần sửa</string>
+    <string name="overlay_edit_failed">Không lưu được phần sửa: %1$s</string>
+    <string name="overlay_copied">Đã sao chép</string>
+    <string name="overlay_copied_all">Đã sao chép toàn bộ</string>
+    <string name="overlay_paste_empty">Chưa có gì để dán</string>
     <string name="overlay_name_hint">Tên bản lưu (ví dụ: Gọi với An)</string>
     <string name="overlay_name_ok">Lưu tên</string>
     <string name="overlay_name_cancel">Huỷ</string>
