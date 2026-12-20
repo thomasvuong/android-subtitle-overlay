@@ -13,7 +13,14 @@ struct Notice: Identifiable {
         self.undo = undo
     }
 
-    var seconds: Double { undo == nil ? 4 : 10 }
+    var seconds: Double {
+        let usual: Double = undo == nil ? 4 : 10
+        #if DEBUG
+        return TestOptions.isSlow ? usual * 3 : usual
+        #else
+        return usual
+        #endif
+    }
 
     static func renamed(_ name: String, _ isRemembered: Bool, undo: (() -> Void)? = nil) -> Notice {
         let clean = TranscriptStore.sanitizeSpeakerName(name)

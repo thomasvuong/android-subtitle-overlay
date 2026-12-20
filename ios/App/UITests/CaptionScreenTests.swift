@@ -64,10 +64,21 @@ final class CaptionScreenTests: CaptionTestCase {
         press("cancelName")
         waitGone("nameField")
         press("speaker", toSee: "nameField")
+        let isFirst = app.staticTexts["Đổi tên “Người 1”"].exists
+        let old = isFirst ? "Người 1" : "Người 2", other = isFirst ? "Người 2" : "Người 1"
         enterName("Lan")
         waitNotice("Lan")
         wait("the new name") { self.app.buttons["Lan"].exists }
-        XCTAssertFalse(app.buttons["Người 1"].exists && app.buttons["Người 2"].exists)
+        press("pause")
+        waitStatus("Đã tạm dừng")
+        wait("the old name is gone") { !self.isSeen(old) }
+        var isOtherSeen = isSeen(other)
+        for _ in 0..<4 {
+            element("captions").swipeDown()
+            XCTAssertFalse(isSeen(old))
+            isOtherSeen = isOtherSeen || isSeen(other)
+        }
+        XCTAssertTrue(isOtherSeen, "The other person keeps their name")
         picture("12-renamed")
     }
 

@@ -54,6 +54,8 @@ enum TestOptions {
     static var resetData: Bool { given.bool(forKey: "resetData") }
     static var isInterrupted: Bool { given.bool(forKey: "testInterrupted") }
     static var isDenied: Bool { given.bool(forKey: "testDenied") }
+    /// Messages stay longer: a CI machine can stop for longer than a message lasts.
+    static var isSlow: Bool { given.bool(forKey: "testSlow") }
 
     /// A file in the app or anywhere else the app can read.
     static var audio: URL? {

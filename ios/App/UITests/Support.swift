@@ -4,7 +4,7 @@ import XCTest
 class CaptionTestCase: XCTestCase {
     /// Recognition on a busy CI machine can be slow.
     static let speechTime = 120.0
-    static let uiTime = 20.0
+    static let uiTime = 60.0
 
     var app: XCUIApplication!
 
@@ -18,7 +18,7 @@ class CaptionTestCase: XCTestCase {
         let audio = try XCTUnwrap(ProcessInfo.processInfo.environment["CAPTION_AUDIO"],
                                   "Set TEST_RUNNER_CAPTION_AUDIO to the file made by scripts/make-test-audio.sh")
         app = XCUIApplication()
-        app.launchArguments = ["-testAudio", audio, "-resetData", reset ? "YES" : "NO"] + arguments
+        app.launchArguments = ["-testAudio", audio, "-testSlow", "YES", "-resetData", reset ? "YES" : "NO"] + arguments
         app.launch()
     }
 
@@ -58,9 +58,17 @@ class CaptionTestCase: XCTestCase {
     /// The first one a finger can reach: others may be scrolled away or on the screen beneath.
     /// `isHittable` comes last because it records a failure for an element outside the screen.
     private func pressable(_ id: String) -> XCUIElement? {
-        app.descendants(matching: .any).matching(identifier: id).allElementsBoundByIndex.first {
-            $0.exists && $0.isEnabled && !$0.frame.isEmpty && app.frame.contains($0.frame) && $0.isHittable
-        }
+        app.descendants(matching: .any).matching(identifier: id).allElementsBoundByIndex.first(where: canReach)
+    }
+
+    private func canReach(_ e: XCUIElement) -> Bool {
+        e.exists && e.isEnabled && !e.frame.isEmpty && app.frame.contains(e.frame) && e.isHittable
+    }
+
+    /// Whether a button with this title can be seen. Rows kept outside the screen are drawn again
+    /// only when they come into view, so they do not count.
+    func isSeen(_ title: String) -> Bool {
+        app.buttons.matching(NSPredicate(format: "label == %@", title)).allElementsBoundByIndex.contains(where: canReach)
     }
 
     /// A button of a system alert or menu, which has no identifier.
