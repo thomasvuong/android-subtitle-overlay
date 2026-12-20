@@ -4,7 +4,6 @@ final class CaptionScreenTests: CaptionTestCase {
 
     func testStartsAtOnceAndEveryButtonWorks() throws {
         try launch()
-        see("author")
         picture("01-start")
         waitStatus("Đang nghe")
         see("live", Self.speechTime)
@@ -61,10 +60,10 @@ final class CaptionScreenTests: CaptionTestCase {
         try launch()
         wait("a second person", Self.speechTime) { self.app.buttons["Người 2"].exists }
         picture("11-two-people")
-        press("speaker")
+        press("speaker", toSee: "nameField")
         press("cancelName")
         waitGone("nameField")
-        press("speaker")
+        press("speaker", toSee: "nameField")
         enterName("Lan")
         waitNotice("Lan")
         wait("the new name") { self.app.buttons["Lan"].exists }
@@ -151,10 +150,25 @@ final class CaptionScreenTests: CaptionTestCase {
     func testInterruptionSaysSoAndListensAgain() throws {
         try launch(["-testInterrupted", "YES"])
         waitStatus("không cho nghe micro")
+        see("author")
         picture("16-interrupted")
         press("listenAgain")
         waitStatus("Đang nghe")
         waitSentences(1)
+    }
+
+    func testMessagesDoNotMoveButtons() throws {
+        try launch(["-testInterrupted", "YES"])
+        let ids = ["new", "saved", "name", "copyAll"]
+        let before = ids.map { see($0).frame }
+        press("new")
+        waitNotice("còn trống")
+        let message = element("notice").frame
+        picture("18-message")
+        XCTAssertEqual(ids.map { element($0).frame }, before)
+        for frame in before { XCTAssertFalse(frame.intersects(message)) }
+        waitGone("notice")
+        XCTAssertEqual(ids.map { element($0).frame }, before)
     }
 
     func testMicrophoneNotAllowed() throws {

@@ -38,9 +38,29 @@ class CaptionTestCase: XCTestCase {
     }
 
     func press(_ id: String, line: UInt = #line) {
-        let button = see(id, line: line)
-        wait("\(id) can be pressed", line: line) { button.isHittable && button.isEnabled }
-        button.tap()
+        var button: XCUIElement?
+        wait("\(id) can be pressed", line: line) {
+            button = self.pressable(id)
+            return button != nil
+        }
+        button?.tap()
+    }
+
+    /// Captions move while people speak, so a tap on one may miss.
+    func press(_ id: String, toSee next: String, line: UInt = #line) {
+        for _ in 1...3 {
+            press(id, line: line)
+            if element(next).waitForExistence(timeout: 8) { return }
+        }
+        XCTFail("\(id) does not open \(next)", line: line)
+    }
+
+    /// The first one a finger can reach: others may be scrolled away or on the screen beneath.
+    /// `isHittable` comes last because it records a failure for an element outside the screen.
+    private func pressable(_ id: String) -> XCUIElement? {
+        app.descendants(matching: .any).matching(identifier: id).allElementsBoundByIndex.first {
+            $0.exists && $0.isEnabled && !$0.frame.isEmpty && app.frame.contains($0.frame) && $0.isHittable
+        }
     }
 
     /// A button of a system alert or menu, which has no identifier.
@@ -82,7 +102,7 @@ class CaptionTestCase: XCTestCase {
     }
 
     func picture(_ name: String) {
-        let shot = XCTAttachment(screenshot: app.screenshot())
+        let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
         shot.name = name
         shot.lifetime = .keepAlways
         add(shot)

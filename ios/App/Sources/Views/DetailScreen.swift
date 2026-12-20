@@ -24,7 +24,7 @@ struct DetailScreen: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            text
+            text.notices(model)
             tools
         }
         .background(Color.black.ignoresSafeArea())

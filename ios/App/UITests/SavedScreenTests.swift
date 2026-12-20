@@ -84,8 +84,12 @@ final class SavedScreenTests: CaptionTestCase {
     private var shareSheet: XCUIElement { element("ActivityListView") }
 
     private func closeShareSheet() {
-        let close = app.navigationBars["UIActivityContentView"].buttons.firstMatch
-        if close.exists && close.isHittable { close.tap() } else { shareSheet.swipeDown(velocity: .fast) }
+        let close = app.buttons["header.closeButton"].firstMatch
+        if close.exists && close.isHittable { close.tap() } else {
+            shareSheet.coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 0))
+                .withOffset(CGVector(dx: -45, dy: 37)).tap() // the round X
+        }
+        wait("the share sheet closes") { !self.shareSheet.exists }
         wait("the list can be used again") { self.element("sessionMenu").isHittable }
     }
 

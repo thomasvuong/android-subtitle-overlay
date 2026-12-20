@@ -86,13 +86,9 @@ struct NoticeView: View {
 }
 
 extension View {
-    /// Messages belong to every screen that covers the captions, too. They get a place of their own
-    /// below it, so they never hide a button.
-    func notices(_ model: CaptionModel) -> some View {
-        VStack(spacing: 0) {
-            self
-            NoticeView(model: model)
-        }
-        .background(Color.black.ignoresSafeArea())
+    /// Shows messages over the text of a screen. They take no place, so no button ever moves; put it on
+    /// the text only, so that no button is covered.
+    func notices(_ model: CaptionModel, at edge: Alignment = .bottom) -> some View {
+        overlay(alignment: edge) { NoticeView(model: model) }
     }
 }

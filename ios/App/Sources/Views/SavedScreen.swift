@@ -30,6 +30,7 @@ struct SavedScreen: View {
                 }
             }
             .overlay { if days?.isEmpty == true { empty } }
+            .notices(model)
             .navigationTitle("Bản đã lưu")
             .navigationBarTitleDisplayMode(.inline)
             .navigationDestination(for: String.self) { DetailScreen(model: model, id: $0) }
@@ -45,7 +46,6 @@ struct SavedScreen: View {
         .task { await load() }
         .onAppear { if days != nil { Task { await load() } } }
         .onChange(of: model.rows.count) { _ in Task { await load() } }
-        .notices(model)
         .sheet(isPresented: $showsVoices) { VoicesSheet(model: model) }
         .preferredColorScheme(.dark)
     }

@@ -31,6 +31,7 @@ struct VoicesSheet: View {
                     people
                 }
             }
+            .notices(model)
             .navigationTitle(isOn ? "Giọng đã nhớ" : "Giọng đã nhớ (đang tắt)")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -65,7 +66,6 @@ struct VoicesSheet: View {
         } message: {
             Text("Các bản đã lưu vẫn giữ tên.")
         }
-        .notices(model)
         .preferredColorScheme(.dark)
     }
 

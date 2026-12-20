@@ -43,7 +43,6 @@ struct CaptionScreen: View {
         }
         .background(Color.black.ignoresSafeArea())
         .dynamicTypeSize(...DynamicTypeSize.accessibility1)
-        .notices(model)
         .sheet(item: $sheet, content: nameSheet)
         .fullScreenCover(isPresented: $showsSaved) { SavedScreen(model: model) }
     }
@@ -58,6 +57,7 @@ struct CaptionScreen: View {
                 if model.rows.isEmpty && model.live.isEmpty { empty }
             }
             .overlay(alignment: .bottom) { if !isFollowing { toNewest } }
+            .notices(model, at: .top)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }

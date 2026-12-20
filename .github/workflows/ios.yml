@@ -96,6 +96,7 @@ jobs:
             -destination "id=$IPAD" -derivedDataPath build/sim -resultBundlePath build/ipad.xcresult \
             -only-testing:PhuDeUITests/CaptionScreenTests/testStartsAtOnceAndEveryButtonWorks \
             -only-testing:PhuDeUITests/CaptionScreenTests/testLandscape \
+            -only-testing:PhuDeUITests/CaptionScreenTests/testMessagesDoNotMoveButtons \
             -only-testing:PhuDeUITests/SavedScreenTests/testPeopleOfSavedTalk
       - name: Take the pictures out of the results
         if: always()

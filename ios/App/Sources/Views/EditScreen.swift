@@ -17,6 +17,7 @@ struct EditScreen: View {
             }
             .padding(.horizontal, 8)
             EditorView(text: $model.editText, editor: editor, size: min(size, 40), selected: selected)
+                .notices(model, at: .top)
             if !model.live.isEmpty {
                 Text(model.live).font(.title3.bold()).foregroundStyle(Style.live).lineLimit(2, reservesSpace: true)
                     .truncationMode(.head).frame(maxWidth: .infinity, alignment: .leading).padding(8)
