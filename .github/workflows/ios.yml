@@ -1,0 +1,163 @@
+name: iOS
+
+on:
+  push:
+    branches: ["feat/ios-**"]
+    paths: ["ios/**", ".github/workflows/ios.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ios-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CAPTION_DEPS_CACHE: ${{ github.workspace }}/.ios-deps
+
+jobs:
+  core:
+    name: Logic and recognition
+    runs-on: macos-26
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .ios-deps
+          key: ios-deps-${{ hashFiles('ios/scripts/fetch-deps.sh') }}
+      - name: Fetch library and models
+        run: ios/scripts/fetch-deps.sh
+      - name: Unit tests and parity with Android
+        run: swift test --package-path ios/CaptionCore
+      - name: Build the command-line harness
+        run: swift build -c release --package-path ios/CaptionEngine --product caption-harness
+      - name: Recognise a made-up talk between two people
+        run: |
+          ios/scripts/make-test-audio.sh "$RUNNER_TEMP/talk.wav"
+          harness="$(swift build -c release --package-path ios/CaptionEngine --show-bin-path)/caption-harness"
+          "$harness" ios/App/Models/sherpa_vi "$RUNNER_TEMP/talk.wav" | tee "$RUNNER_TEMP/talk.txt"
+          grep -q "Chào bạn hôm nay trời rất đẹp" "$RUNNER_TEMP/talk.txt"
+          grep -q "speakers: \[1, 2\]" "$RUNNER_TEMP/talk.txt"
+
+  ui:
+    name: Every button in the simulator (${{ matrix.device }})
+    runs-on: macos-26
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - device: iPhone
+            tests: -only-testing:PhuDeUITests
+          - device: iPad
+            tests: >-
+              -only-testing:PhuDeUITests/CaptionScreenTests/testStartsAtOnceAndEveryButtonWorks
+              -only-testing:PhuDeUITests/CaptionScreenTests/testLandscape
+              -only-testing:PhuDeUITests/CaptionScreenTests/testMessagesDoNotMoveButtons
+              -only-testing:PhuDeUITests/SavedScreenTests/testPeopleOfSavedTalk
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .ios-deps
+          key: ios-deps-${{ hashFiles('ios/scripts/fetch-deps.sh') }}
+      - name: Fetch library and models
+        run: ios/scripts/fetch-deps.sh
+      - name: Make a talk between two people
+        run: ios/scripts/make-test-audio.sh "$RUNNER_TEMP/talk.wav"
+      - name: Choose the device
+        run: |
+          xcrun simctl list devices available --json > "$RUNNER_TEMP/devices.json"
+          python3 -I - "$RUNNER_TEMP/devices.json" "${{ matrix.device }}" >> "$GITHUB_ENV" <<'PY'
+          import json, re, sys
+          newest = ((0, 0), "")
+          for runtime, devices in json.load(open(sys.argv[1]))["devices"].items():
+              found = re.search(r"SimRuntime\.iOS-(\d+)-(\d+)", runtime)
+              if not found:
+                  continue
+              version = tuple(map(int, found.groups()))
+              for device in devices:
+                  kind = device["name"].split()[0]
+                  if kind == sys.argv[2] and version > newest[0]:
+                      newest = (version, device["udid"])
+          print("DEVICE=" + newest[1])
+          PY
+      - name: Build for the simulator
+        run: |
+          xcodebuild build-for-testing -project ios/PhuDe.xcodeproj -scheme PhuDe \
+            -destination "id=$DEVICE" -derivedDataPath build/sim CODE_SIGNING_ALLOWED=NO
+      # A simulator that has just started keeps the machine so busy that everything stops for seconds.
+      - name: Start the simulator and wait until it is quiet
+        run: |
+          xcrun simctl bootstatus "$DEVICE" -b
+          quiet=0
+          for _ in $(seq 60); do
+            idle=$(top -l 2 -n 0 -s 5 | awk '/CPU usage/ { i = int($7) } END { print i }')
+            echo "idle ${idle}%"
+            if [ "$idle" -ge 60 ]; then quiet=$((quiet + 1)); else quiet=0; fi
+            if [ "$quiet" -ge 4 ]; then exit 0; fi
+            sleep 5
+          done
+          echo "::warning::The simulator did not become quiet"
+      - name: Press the buttons
+        env:
+          TEST_RUNNER_CAPTION_AUDIO: ${{ runner.temp }}/talk.wav
+          TESTS: ${{ matrix.tests }}
+        run: |
+          # shellcheck disable=SC2086 # several arguments
+          xcodebuild test-without-building -project ios/PhuDe.xcodeproj -scheme PhuDe \
+            -destination "id=$DEVICE" -derivedDataPath build/sim -resultBundlePath build/result.xcresult $TESTS
+      - name: Take the pictures out of the results
+        if: always()
+        run: |
+          [ -d build/result.xcresult ] || exit 0
+          xcrun xcresulttool export attachments --path build/result.xcresult --output-path build/pictures
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: ios-pictures-${{ matrix.device }}
+          path: build/pictures
+          if-no-files-found: warn
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: failure()
+        with:
+          name: ios-test-results-${{ matrix.device }}
+          path: build/*.xcresult
+
+  device:
+    name: Unsigned app for iPhone
+    runs-on: macos-26
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .ios-deps
+          key: ios-deps-${{ hashFiles('ios/scripts/fetch-deps.sh') }}
+      - name: Fetch library and models
+        run: ios/scripts/fetch-deps.sh
+      - name: Build
+        run: |
+          xcodebuild build -project ios/PhuDe.xcodeproj -scheme PhuDe -configuration Release \
+            -destination "generic/platform=iOS" -derivedDataPath build/device CODE_SIGNING_ALLOWED=NO
+      - name: Check and pack
+        run: |
+          app=build/device/Build/Products/Release-iphoneos/PhuDe.app
+          test -f "$app/Frameworks/SherpaOnnxC.framework/SherpaOnnxC"
+          test -f "$app/sherpa_vi/encoder.int8.onnx"
+          test -f "$app/PrivacyInfo.xcprivacy"
+          mkdir -p build/Payload
+          cp -R "$app" build/Payload/
+          cd build && zip -qry PhuDeTiengViet-1.0-unsigned.ipa Payload
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: PhuDeTiengViet-unsigned-ipa
+          path: build/PhuDeTiengViet-1.0-unsigned.ipa

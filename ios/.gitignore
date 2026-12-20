@@ -1,0 +1,21 @@
+# Made by scripts/fetch-deps.sh
+/.deps-cache/
+/CaptionEngine/Frameworks/
+/App/Models/
+
+# Test recordings
+*.wav
+*.aiff
+*.m4a
+*.caf
+*.mp3
+
+# Build output
+.build/
+.swiftpm/
+DerivedData/
+*.xcresult
+*.ipa
+*.xcarchive
+xcuserdata/
+*.xcuserstate
