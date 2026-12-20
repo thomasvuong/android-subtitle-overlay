@@ -99,6 +99,7 @@ struct CaptionList: UIViewRepresentable {
         private func follow() {
             guard list.isFollowing, let table, !table.isTracking, !table.isDecelerating else { return }
             table.layoutIfNeeded()
+            guard table.numberOfSections > 0 else { return } // nothing was shown yet
             let count = table.numberOfRows(inSection: 0)
             guard count > 0 else { return }
             let last = IndexPath(row: count - 1, section: 0)
