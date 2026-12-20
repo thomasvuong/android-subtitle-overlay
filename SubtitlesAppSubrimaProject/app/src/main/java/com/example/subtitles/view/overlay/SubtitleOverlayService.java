@@ -106,7 +106,8 @@ public class SubtitleOverlayService extends Service {
     private int shownSession = -1;
     private static final int HISTORY_COLOR = 0xFFE0E0E0;
     private static final int LIVE_COLOR = 0xFF64B5F6;
-    private ScrollView historyScroll;
+    private View historyArea;
+    private LiveFollower follower;
     private TextView historyText;
     private final SubtitleHistory history = new SubtitleHistory();
     private boolean expanded = false;
@@ -119,7 +120,6 @@ public class SubtitleOverlayService extends Service {
     private int compactY;
     private int basePaddingPx;
     private static final int EXPANDED_BOTTOM_RESERVE_DP = 150;
-    private static final int NEAR_BOTTOM_DP = 48;
     private WindowManager.LayoutParams params;
     // Subtitle update state
     private boolean waitingTochange = false;
@@ -196,24 +196,9 @@ public class SubtitleOverlayService extends Service {
                 getResources().getDisplayMetrics());
     }
 
-    private boolean isNearBottom() {
-        View child = historyScroll.getChildAt(0);
-        if (child == null) return true;
-        int diff = child.getBottom() - (historyScroll.getScrollY() + historyScroll.getHeight());
-        return diff <= dp(NEAR_BOTTOM_DP);
-    }
-
-    private void refreshHistory() {
-        boolean stick = isNearBottom();
-        renderHistory(stick);
-    }
-
     /** Finalized lines in grey, then the in-progress remainder (blue, bold) as the last paragraph. */
-    private void renderHistory(boolean stick) {
+    private void refreshHistory() {
         historyText.setText(buildCaptions(this::openSpeakerRow));
-        if (stick) {
-            historyScroll.post(() -> historyScroll.fullScroll(View.FOCUS_DOWN));
-        }
     }
 
     /** Main thread. Hides the window while a reading screen is in front; captions are still saved. */
@@ -359,14 +344,14 @@ public class SubtitleOverlayService extends Service {
             applyExpandedGeometry();
             overlayRoot.setPadding(basePaddingPx, basePaddingPx + statusBarHeight(),
                     basePaddingPx, basePaddingPx);
-            historyScroll.setVisibility(View.VISIBLE);
+            historyArea.setVisibility(View.VISIBLE);
             toolsRow.setVisibility(View.VISIBLE);
             btnClear.setVisibility(View.VISIBLE);
             btnToggle.setText(R.string.overlay_collapse);
             overlayText.setTypeface(Typeface.DEFAULT_BOLD);
             overlayText.setMaxLines(Integer.MAX_VALUE);
             refreshHistory();
-            historyScroll.post(() -> historyScroll.fullScroll(View.FOCUS_DOWN));
+            follower.follow();
         } else {
             keepTypedName();
             commitEdit();
@@ -378,7 +363,7 @@ public class SubtitleOverlayService extends Service {
             params.width = landscape ? screenWidth / 2 : WindowManager.LayoutParams.MATCH_PARENT;
             params.y = compactY;
             overlayRoot.setPadding(basePaddingPx, basePaddingPx, basePaddingPx, basePaddingPx);
-            historyScroll.setVisibility(View.GONE);
+            historyArea.setVisibility(View.GONE);
             toolsRow.setVisibility(View.GONE);
             btnClear.setVisibility(View.GONE);
             btnToggle.setText(R.string.overlay_expand);
@@ -454,7 +439,7 @@ public class SubtitleOverlayService extends Service {
         releaseKeyboardFocus();
         pushLayout();
         // New sentences came in meanwhile: without this the captions would seem to have stopped
-        historyScroll.post(() -> historyScroll.fullScroll(View.FOCUS_DOWN));
+        follower.follow();
     }
 
     private void takeKeyboardFocus() {
@@ -513,7 +498,7 @@ public class SubtitleOverlayService extends Service {
         applyExpandedGeometry();
         headerRow.setVisibility(View.GONE);
         toolsRow.setVisibility(View.GONE);
-        historyScroll.setVisibility(View.GONE);
+        historyArea.setVisibility(View.GONE);
         overlayText.setLines(2); // fixed height, so the text being edited does not jump
         overlayText.setTextColor(LIVE_COLOR);
         editor.open(editOriginal, selected);
@@ -555,13 +540,14 @@ public class SubtitleOverlayService extends Service {
         editor.close();
         headerRow.setVisibility(View.VISIBLE);
         if (expanded) toolsRow.setVisibility(View.VISIBLE);
-        historyScroll.setVisibility(View.VISIBLE);
+        historyArea.setVisibility(View.VISIBLE);
         overlayText.setTextColor(0xFFFFFFFF);
         overlayText.setMinLines(0);
         overlayText.setMaxLines(Integer.MAX_VALUE);
         applyExpandedGeometry();
         renderLive();
-        renderHistory(true);
+        refreshHistory();
+        follower.follow();
         pushLayout();
     }
 
@@ -674,7 +660,8 @@ public class SubtitleOverlayService extends Service {
         if (!overlayVisible) return;
         handler.removeCallbacks(applyRunnable);
         applyPendingSubtitle();
-        if (expanded && !editing) renderHistory(true);
+        if (expanded && !editing) refreshHistory();
+        follower.follow();
         Log.d(TAG, "catchUp: history=" + history.lines().size() + ", live=" + !liveText.isEmpty());
     }
 
@@ -751,7 +738,9 @@ public class SubtitleOverlayService extends Service {
         nameRow = overlayView.findViewById(R.id.overlay_name_row);
         nameInput = overlayView.findViewById(R.id.overlay_name_input);
         nameTitle = overlayView.findViewById(R.id.overlay_name_title);
-        historyScroll = overlayView.findViewById(R.id.overlay_history_scroll);
+        historyArea = overlayView.findViewById(R.id.overlay_history_area);
+        follower = new LiveFollower(overlayView.findViewById(R.id.overlay_history_scroll),
+                overlayView.findViewById(R.id.overlay_btn_live));
         historyText = overlayView.findViewById(R.id.overlay_history);
         historyText.setMovementMethod(LinkMovementMethod.getInstance()); // tappable speaker names
         historyText.setHighlightColor(Color.TRANSPARENT);
@@ -778,6 +767,7 @@ public class SubtitleOverlayService extends Service {
         btnToggle.setOnClickListener(v -> setExpanded(!expanded));
         btnClear.setOnClickListener(v -> {
             TranscriptRecorder.getInstance(this).startNew();
+            follower.follow();
             refreshHistory();
             renderLive();
         });
