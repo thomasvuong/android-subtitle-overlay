@@ -8,6 +8,7 @@ import android.os.Bundle;
 import android.text.TextUtils;
 import android.view.Gravity;
 import android.view.View;
+import android.view.ViewGroup;
 import android.widget.AdapterView;
 import android.widget.ArrayAdapter;
 import android.widget.ImageButton;
@@ -19,6 +20,7 @@ import android.widget.TextView;
 import androidx.appcompat.app.AlertDialog;
 import androidx.appcompat.app.AppCompatActivity;
 import com.example.subtitles.R;
+import com.example.subtitles.model.transcript.TranscriptRecorder;
 
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -84,6 +86,20 @@ public class SettingsActivity extends AppCompatActivity {
         Switch smartSwitch = findViewById(R.id.smartCorrectionRow)
                 .findViewById(R.id.switchValue);
         setupSmartSwitch(smartSwitch, "pref_smart_correction");
+        setupRecordVoice(prefs);
+    }
+
+    private void setupRecordVoice(SharedPreferences prefs) {
+        View row = findViewById(R.id.recordVoiceRow);
+        TextView label = row.findViewById(R.id.tvLabel);
+        label.setText(R.string.record_voice);
+        // The label is long: it takes what the switch leaves and wraps, so the switch stays on screen.
+        label.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        row.findViewById(R.id.btnHelp).setVisibility(View.GONE);
+        Switch toggle = row.findViewById(R.id.switchValue);
+        toggle.setChecked(prefs.getBoolean(TranscriptRecorder.PREF_RECORD_VOICE, false));
+        toggle.setOnCheckedChangeListener((btn, checked) ->
+                prefs.edit().putBoolean(TranscriptRecorder.PREF_RECORD_VOICE, checked).apply());
     }
     /**
      * Configures a language spinner with available languages.

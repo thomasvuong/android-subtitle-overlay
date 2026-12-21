@@ -348,6 +348,8 @@ public final class TranscriptStore {
         if (speakers.exists() && !speakers.delete()) throw new IOException("Cannot delete names");
         File voices = new File(dir, id + ".voices");
         if (voices.exists() && !voices.delete()) throw new IOException("Cannot delete voices");
+        File recording = recordingFile(id);
+        if (recording.exists() && !recording.delete()) throw new IOException("Cannot delete recording");
         if (id.equals(lastKeyId)) lastKeyId = null;
         File file = txt(id);
         if (file.exists() && !file.delete()) throw new IOException("Cannot delete session");
@@ -525,6 +527,17 @@ public final class TranscriptStore {
 
     private File txt(String id) {
         return new File(dir, id + ".txt");
+    }
+
+    /** The voice recording of a session, null when there is none. */
+    public synchronized File recording(String id) {
+        checkId(id);
+        File f = recordingFile(id);
+        return f.isFile() ? f : null;
+    }
+
+    private File recordingFile(String id) {
+        return new File(dir, id + ".m4a");
     }
 
     private File nameFile(String id) {

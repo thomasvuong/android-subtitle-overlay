@@ -71,6 +71,9 @@
     <string name="saved_share_chooser">Chia sẻ bản lưu</string>
     <string name="saved_empty_session">(Chưa có câu nào)</string>
     <string name="share_as_file">Gửi file (.txt)</string>
+    <string name="record_voice">Ghi âm giọng nói (lưu cùng phụ đề, cả khi tắt màn hình)</string>
+    <string name="share_audio">Gửi file ghi âm (.m4a)</string>
+    <string name="share_all">Gửi phụ đề và ghi âm</string>
     <string name="share_as_text">Gửi dạng chữ</string>
     <string name="share_text_too_long">Bản này dài quá, hãy chọn “Gửi file (.txt)”</string>
     <string name="speaker_button">Người nói</string>
