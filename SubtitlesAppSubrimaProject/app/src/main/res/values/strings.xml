@@ -115,7 +115,7 @@
     <string name="need_overlay_permission">Hãy bật quyền “Hiển thị trên ứng dụng khác” để hiện phụ đề</string>
     <string name="share_to_secretary">Gửi cho thư ký (qua máy tính)</string>
     <string name="send_started">Đang gửi…</string>
-    <string name="saved_sent_suffix"> · đã gửi</string>
+    <string name="saved_sent_suffix">" · đã gửi"</string>
     <string name="send_channel">Gửi cho thư ký</string>
     <string name="send_fallback_title">Chưa gửi được cho thư ký</string>
     <string name="send_fallback_text">Chưa gửi được về máy tính. Bấm để gửi bằng thư.</string>
