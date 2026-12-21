@@ -138,6 +138,56 @@
     <include
         android:id="@+id/recordVoiceRow"
         layout="@layout/setting_row_toggle" />
+    <!-- Sending each finished session to the secretary through the owner's computer -->
+    <include
+        android:id="@+id/autoSendRow"
+        layout="@layout/setting_row_toggle" />
+    <include
+        android:id="@+id/sendAudioRow"
+        layout="@layout/setting_row_toggle" />
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:paddingHorizontal="8dp"
+        android:paddingVertical="12dp">
+        <TextView
+            android:id="@+id/tvPairingState"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:textColor="@android:color/white"
+            android:textSize="16sp" />
+        <Button
+            android:id="@+id/btnPastePairing"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:minHeight="56dp"
+            android:textSize="16sp"
+            android:text="@string/send_paste_pairing" />
+        <TextView
+            android:id="@+id/tvPairingResult"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:textColor="@android:color/white"
+            android:textSize="16sp"
+            android:visibility="gone" />
+        <Button
+            android:id="@+id/btnTestConnection"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:minHeight="56dp"
+            android:textSize="16sp"
+            android:text="@string/send_test" />
+        <TextView
+            android:id="@+id/tvTestResult"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:textColor="@android:color/white"
+            android:textSize="16sp"
+            android:visibility="gone" />
+    </LinearLayout>
 </LinearLayout>
 </ScrollView>
     </androidx.constraintlayout.widget.ConstraintLayout>

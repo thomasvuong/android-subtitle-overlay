@@ -13,6 +13,7 @@ import androidx.appcompat.app.AlertDialog;
 import androidx.appcompat.app.AppCompatActivity;
 
 import com.example.subtitles.R;
+import com.example.subtitles.model.send.SendSettings;
 import com.example.subtitles.model.transcript.TranscriptRecorder;
 import com.example.subtitles.model.transcript.TranscriptStore;
 import com.example.subtitles.view.overlay.FloatingToggleButtonService;
@@ -22,8 +23,10 @@ import java.time.Instant;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -95,9 +98,10 @@ public class TranscriptListActivity extends AppCompatActivity {
         io.execute(() -> {
             List<TranscriptStore.Session> sessions = store.list();
             List<Item> items = buildItems(sessions, System.currentTimeMillis());
+            Set<String> sent = new SendSettings(this).sentSessions();
             runOnUiThread(() -> {
                 if (destroyed) return;
-                adapter.setItems(items);
+                adapter.setItems(items, sent);
                 emptyView.setVisibility(sessions.isEmpty() ? View.VISIBLE : View.GONE);
             });
         });
@@ -142,9 +146,11 @@ public class TranscriptListActivity extends AppCompatActivity {
 
     private final class RowAdapter extends BaseAdapter {
         private List<Item> items = new ArrayList<>();
+        private Set<String> sent = new HashSet<>();
 
-        void setItems(List<Item> next) {
+        void setItems(List<Item> next, Set<String> sentIds) {
             items = next;
+            sent = sentIds;
             notifyDataSetChanged();
         }
 
@@ -170,7 +176,9 @@ public class TranscriptListActivity extends AppCompatActivity {
             TranscriptStore.Session s = item.session;
             ((TextView) row.findViewById(R.id.tvName)).setText(s.displayName());
             String time = TIME.format(Instant.ofEpochMilli(s.startMillis).atZone(ZoneId.systemDefault()));
-            String preview = s.preview.isEmpty() ? "" : " · " + s.preview;
+            // "đã gửi" before the preview, which is cut off at the end of the line
+            String preview = (sent.contains(s.id) ? getString(R.string.saved_sent_suffix) : "")
+                    + (s.preview.isEmpty() ? "" : " · " + s.preview);
             ((TextView) row.findViewById(R.id.tvMeta)).setText(
                     getString(R.string.saved_row_meta, time, s.lineCount, preview));
             return row;
