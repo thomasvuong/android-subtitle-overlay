@@ -8,6 +8,7 @@ import android.os.Bundle;
 import android.text.TextUtils;
 import android.view.Gravity;
 import android.view.View;
+import android.view.ViewGroup;
 import android.widget.AdapterView;
 import android.widget.ArrayAdapter;
 import android.widget.ImageButton;
@@ -90,7 +91,10 @@ public class SettingsActivity extends AppCompatActivity {
 
     private void setupRecordVoice(SharedPreferences prefs) {
         View row = findViewById(R.id.recordVoiceRow);
-        ((TextView) row.findViewById(R.id.tvLabel)).setText(R.string.record_voice);
+        TextView label = row.findViewById(R.id.tvLabel);
+        label.setText(R.string.record_voice);
+        // The label is long: it takes what the switch leaves and wraps, so the switch stays on screen.
+        label.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         row.findViewById(R.id.btnHelp).setVisibility(View.GONE);
         Switch toggle = row.findViewById(R.id.switchValue);
         toggle.setChecked(prefs.getBoolean(TranscriptRecorder.PREF_RECORD_VOICE, false));
