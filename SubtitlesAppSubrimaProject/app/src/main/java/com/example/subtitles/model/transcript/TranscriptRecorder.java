@@ -8,6 +8,7 @@ import android.widget.Toast;
 
 import com.example.subtitles.model.audio.AacFileEncoder;
 import com.example.subtitles.model.audio.SessionAudio;
+import com.example.subtitles.model.send.SendScheduler;
 import com.example.subtitles.model.transcription.speaker.VoiceMemory;
 import com.example.subtitles.model.transcription.speaker.VoiceSession;
 
@@ -22,7 +23,10 @@ import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.function.BooleanSupplier;
+import java.util.function.Consumer;
 import java.util.function.LongSupplier;
 
 /**
@@ -104,6 +108,8 @@ public final class TranscriptRecorder {
     /** Records the voice of the running session; null: never. */
     private volatile SessionAudio audio;
     private BooleanSupplier recordVoice = () -> false;
+    /** Told the id of every session that ended with a file, after its recording is complete. */
+    private Consumer<String> sessionDone = id -> {};
 
     private boolean active;
     private int sessionNumber;
@@ -147,12 +153,34 @@ public final class TranscriptRecorder {
                                     (what, e) -> Log.e(TAG, "Recording: " + what, e)),
                             () -> app.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
                                     .getBoolean(PREF_RECORD_VOICE, false));
+                    ExecutorService sender = Executors.newSingleThreadExecutor();
+                    created.setSessionDone(id -> sender.execute(() -> {
+                        try {
+                            SendScheduler.maybeEnqueue(app, id);
+                        } catch (RuntimeException e) {
+                            Log.e(TAG, "Cannot queue sending", e);
+                        }
+                    }));
                     instance = created;
                 }
                 local = instance;
             }
         }
         return local;
+    }
+
+    /** @param done called with the id of each session that ended with a file; must be quick */
+    synchronized void setSessionDone(Consumer<String> done) {
+        sessionDone = done;
+    }
+
+    private void announceDone(String id) {
+        if (id == null) return;
+        try {
+            sessionDone.accept(id);
+        } catch (RuntimeException e) {
+            sink.onIgnored("session-done listener failed: " + e); // never stops the caption
+        }
     }
 
     synchronized void setVoices(Voices v) {
@@ -187,6 +215,7 @@ public final class TranscriptRecorder {
     public synchronized void begin() {
         finishVoices(); // a quick restart skips finish()
         endAudio();
+        announceDone(currentId);
         active = true;
         sessionNumber++;
         startMillis = clock.getAsLong();
@@ -209,6 +238,7 @@ public final class TranscriptRecorder {
         if (active) announceSaved();
         finishVoices();
         endAudio();
+        announceDone(currentId);
         active = false;
         currentId = null;
         pendingName = "";
@@ -506,6 +536,7 @@ public final class TranscriptRecorder {
         announceSaved();
         finishVoices();
         endAudio();
+        announceDone(currentId);
         sessionNumber++;
         startMillis = clock.getAsLong();
         leaveFile();

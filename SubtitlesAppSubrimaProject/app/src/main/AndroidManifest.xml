@@ -31,6 +31,9 @@
     <!-- Enables network access for fetching subtitles or remote communication -->
     <uses-permission android:name="android.permission.INTERNET" />
 
+    <!-- Tells the user when a session could not be sent to the computer (API 33+ asks first) -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+
     <!--
         *******************************************************************
         Legacy Storage Permissions (API < 29)
@@ -105,6 +108,15 @@
             android:exported="false" />
         <activity
             android:name=".view.screens.TranscriptDetailActivity"
+            android:exported="false" />
+
+        <!-- Opened from the "not sent" notification; fills in an e-mail and closes. -->
+        <activity
+            android:name=".view.screens.SendFallbackActivity"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar"
+            android:excludeFromRecents="true"
+            android:taskAffinity=""
+            android:noHistory="true"
             android:exported="false" />
 
         <!-- Lends one shared session file to the app the user picks, nothing else. -->

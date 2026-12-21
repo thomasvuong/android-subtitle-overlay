@@ -42,6 +42,7 @@ public class SettingsActivity extends AppCompatActivity {
     private boolean smartDefault = false;
     // Container layout for all settings rows
     private LinearLayout container;
+    private SendSettingsSection sendSection;
 
     /**
      * Called when activity is created.
@@ -87,6 +88,17 @@ public class SettingsActivity extends AppCompatActivity {
                 .findViewById(R.id.switchValue);
         setupSmartSwitch(smartSwitch, "pref_smart_correction");
         setupRecordVoice(prefs);
+        sendSection = new SendSettingsSection(this);
+        sendSection.setup();
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] results) {
+        super.onRequestPermissionsResult(requestCode, permissions, results);
+        if (requestCode == SendSettingsSection.REQUEST_NOTIFICATIONS && sendSection != null) {
+            sendSection.onNotificationsAnswer(results.length > 0
+                    && results[0] == android.content.pm.PackageManager.PERMISSION_GRANTED);
+        }
     }
 
     private void setupRecordVoice(SharedPreferences prefs) {

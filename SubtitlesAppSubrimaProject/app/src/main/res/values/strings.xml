@@ -113,4 +113,27 @@
     <string name="author_name">Vuong Dao Nghe</string>
     <string name="floating_close">Đóng ứng dụng</string>
     <string name="need_overlay_permission">Hãy bật quyền “Hiển thị trên ứng dụng khác” để hiện phụ đề</string>
+    <string name="share_to_secretary">Gửi cho thư ký (qua máy tính)</string>
+    <string name="send_started">Đang gửi…</string>
+    <string name="saved_sent_suffix">" · đã gửi"</string>
+    <string name="send_channel">Gửi cho thư ký</string>
+    <string name="send_fallback_title">Chưa gửi được cho thư ký</string>
+    <string name="send_fallback_text">Chưa gửi được về máy tính. Bấm để gửi bằng thư.</string>
+    <string name="send_mail_subject">Phụ đề %1$s</string>
+    <string name="send_mail_chooser">Gửi bằng thư</string>
+    <string name="send_auto">Tự gửi cho thư ký sau mỗi buổi</string>
+    <string name="send_audio">Gửi kèm ghi âm</string>
+    <string name="send_paste_pairing">Dán mã ghép từ máy tính</string>
+    <string name="send_paste_title">Dán mã ghép</string>
+    <string name="send_paste_hint">phude1:…</string>
+    <string name="send_paired">Đã ghép</string>
+    <string name="send_paired_mail">Đã ghép · thư dự phòng: %1$s</string>
+    <string name="send_not_paired">Chưa ghép</string>
+    <string name="send_pairing_bad">Mã ghép không đúng</string>
+    <string name="send_need_pairing">Cần dán mã ghép trước</string>
+    <string name="send_test">Thử kết nối</string>
+    <string name="send_testing">Đang thử kết nối…</string>
+    <string name="send_test_ok">Kết nối máy tính: tốt</string>
+    <string name="send_test_failed">Không kết nối được máy tính: %1$s</string>
+    <string name="send_notifications_off">Chưa cho phép thông báo: nếu gửi lỗi, app không báo được</string>
 </resources>
