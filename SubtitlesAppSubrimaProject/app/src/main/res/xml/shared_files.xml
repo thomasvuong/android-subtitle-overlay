@@ -1,5 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- The only folder other apps may be given a file from (see TranscriptShare). -->
+<!-- The only folders other apps may be given a file from (TranscriptShare, SendFallbackActivity). -->
 <paths>
     <cache-path name="shared" path="shared/" />
+    <!-- Sessions waiting to be sent to the computer; the e-mail fallback attaches them. -->
+    <cache-path name="send" path="send/" />
 </paths>

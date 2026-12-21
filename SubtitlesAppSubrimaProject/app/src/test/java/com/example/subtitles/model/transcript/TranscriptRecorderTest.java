@@ -620,4 +620,64 @@ public class TranscriptRecorderTest {
         recorder.onSentence("d", 2);
         assertTrue(names.lastModified() > 1_000_000L);
     }
+
+    // --- sending finished sessions ---
+
+    @Test
+    public void sessionDoneIsToldOncePerFinishedSessionWithItsId() {
+        List<String> done = new ArrayList<>();
+        recorder.setSessionDone(done::add);
+        recorder.begin();
+        recorder.onSentence("Một");
+        String first = recorder.currentId();
+        recorder.finish();
+        recorder.finish(); // a second stop sends nothing more
+        assertEquals(java.util.Collections.singletonList(first), done);
+    }
+
+    @Test
+    public void sessionDoneIsNotToldForASessionWithoutSentences() {
+        List<String> done = new ArrayList<>();
+        recorder.setSessionDone(done::add);
+        recorder.begin();
+        recorder.onSentence("  ");
+        recorder.finish();
+        recorder.begin();
+        recorder.startNew();
+        recorder.begin();
+        assertTrue(done.isEmpty());
+    }
+
+    @Test
+    public void sessionDoneIsToldWhenBeginOrStartNewEndsTheFile() {
+        List<String> done = new ArrayList<>();
+        recorder.setSessionDone(done::add);
+        recorder.begin();
+        recorder.onSentence("a");
+        String first = recorder.currentId();
+        now.set(at(9, 30, 0));
+        recorder.startNew();
+        recorder.onSentence("b");
+        String second = recorder.currentId();
+        now.set(at(10, 0, 0));
+        recorder.begin(); // a quick restart without finish()
+        recorder.onSentence("c");
+        String third = recorder.currentId();
+        now.set(at(10, 30, 0));
+        recorder.onSentence("d"); // long silence: a new file
+        assertEquals(java.util.Arrays.asList(first, second, third), done);
+        assertEquals(3, new java.util.HashSet<>(done).size());
+    }
+
+    @Test
+    public void aFailingListenerDoesNotStopTheRecorder() {
+        recorder.setSessionDone(id -> { throw new IllegalStateException("boom"); });
+        recorder.begin();
+        recorder.onSentence("a");
+        recorder.finish();
+        recorder.begin();
+        recorder.onSentence("b");
+        assertEquals(2, store.list().size());
+        assertTrue(errors.isEmpty());
+    }
 }

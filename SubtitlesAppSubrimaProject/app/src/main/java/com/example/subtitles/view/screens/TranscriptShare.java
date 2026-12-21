@@ -11,17 +11,15 @@ import androidx.appcompat.app.AlertDialog;
 import androidx.core.content.FileProvider;
 
 import com.example.subtitles.R;
-import com.example.subtitles.model.transcript.ShareFileName;
+import com.example.subtitles.model.send.SendScheduler;
+import com.example.subtitles.model.send.SendSettings;
+import com.example.subtitles.model.transcript.SessionExport;
 import com.example.subtitles.model.transcript.TranscriptStore;
-import com.example.subtitles.model.transcript.TranscriptText;
 
 import java.io.File;
-import java.io.FileInputStream;
-import java.io.FileOutputStream;
 import java.io.IOException;
-import java.nio.charset.StandardCharsets;
-import java.time.ZoneId;
 import java.util.ArrayList;
+import java.util.List;
 import java.util.concurrent.Executor;
 
 /**
@@ -35,13 +33,13 @@ final class TranscriptShare {
     private static final int MAX_SHARE_CHARS = 200_000;
     /** Must match res/xml/shared_files.xml. */
     private static final String SHARED_DIR = "shared";
-    private static final int COPY_BUFFER_SIZE = 64 * 1024;
     private static final String AUTHORITY_SUFFIX = ".files";
 
     private static final int KIND_FILE = 0;
     private static final int KIND_TEXT = 1;
     private static final int KIND_AUDIO = 2;
     private static final int KIND_ALL = 3;
+    private static final int KIND_MAC = 4;
 
     private TranscriptShare() {}
 
@@ -49,19 +47,42 @@ final class TranscriptShare {
     static void show(Activity activity, TranscriptStore store, TranscriptStore.Session session,
                      Executor io) {
         boolean hasRecording = store.recording(session.id) != null;
-        String[] choices = hasRecording
-                ? new String[]{activity.getString(R.string.share_as_file),
-                        activity.getString(R.string.share_as_text),
-                        activity.getString(R.string.share_audio),
-                        activity.getString(R.string.share_all)}
-                : new String[]{activity.getString(R.string.share_as_file),
-                        activity.getString(R.string.share_as_text)};
+        List<String> labels = new ArrayList<>();
+        List<Integer> kinds = new ArrayList<>();
+        labels.add(activity.getString(R.string.share_as_file));
+        kinds.add(KIND_FILE);
+        labels.add(activity.getString(R.string.share_as_text));
+        kinds.add(KIND_TEXT);
+        if (hasRecording) {
+            labels.add(activity.getString(R.string.share_audio));
+            kinds.add(KIND_AUDIO);
+            labels.add(activity.getString(R.string.share_all));
+            kinds.add(KIND_ALL);
+        }
+        if (new SendSettings(activity).pairing() != null) {
+            labels.add(activity.getString(R.string.share_to_secretary));
+            kinds.add(KIND_MAC);
+        }
         new AlertDialog.Builder(activity)
                 .setTitle(R.string.saved_share_chooser)
-                .setItems(choices, (d, which) ->
-                        io.execute(() -> prepare(activity, store, session.id, which)))
+                .setItems(labels.toArray(new String[0]), (d, which) -> {
+                    int kind = kinds.get(which);
+                    if (kind == KIND_MAC) sendToSecretary(activity, session.id);
+                    else io.execute(() -> prepare(activity, store, session.id, kind));
+                })
                 .setNegativeButton(R.string.saved_cancel, null)
                 .show();
+    }
+
+    /** A new item on the computer every time, also for a session sent before. */
+    private static void sendToSecretary(Activity activity, String id) {
+        try {
+            SendScheduler.enqueueNow(activity, id);
+            Toast.makeText(activity, R.string.send_started, Toast.LENGTH_LONG).show();
+        } catch (RuntimeException e) {
+            Log.e(TAG, "Sending failed to start", e);
+            toast(activity, R.string.saved_share_failed);
+        }
     }
 
     private static void prepare(Activity activity, TranscriptStore store, String id, int kind) {
@@ -126,8 +147,7 @@ final class TranscriptShare {
     }
 
     private static String text(TranscriptStore store, TranscriptStore.Session session) {
-        return TranscriptText.format(session.displayName(), session.startMillis,
-                store.read(session.id), store.speakerNames(session.id), ZoneId.systemDefault());
+        return SessionExport.text(store, session);
     }
 
     private static Uri uri(Activity activity, File file) {
@@ -155,24 +175,11 @@ final class TranscriptShare {
     }
 
     private static File writeFile(File dir, String title, String text) throws IOException {
-        File file = new File(dir, ShareFileName.of(title));
-        try (FileOutputStream out = new FileOutputStream(file)) {
-            // The byte order mark makes older Windows programs show Vietnamese correctly
-            out.write(("\uFEFF" + text).getBytes(StandardCharsets.UTF_8));
-        }
-        return file;
+        return SessionExport.writeText(dir, title, text);
     }
 
     private static File copyAudio(File dir, String title, File source) throws IOException {
-        String name = ShareFileName.of(title);
-        name = name.endsWith(".txt") ? name.substring(0, name.length() - 4) + ".m4a" : name + ".m4a";
-        File copy = new File(dir, name);
-        try (FileInputStream in = new FileInputStream(source);
-             FileOutputStream out = new FileOutputStream(copy)) {
-            byte[] buffer = new byte[COPY_BUFFER_SIZE];
-            for (int n; (n = in.read(buffer)) > 0; ) out.write(buffer, 0, n);
-        }
-        return copy;
+        return SessionExport.copyAudio(dir, title, source);
     }
 
     private static void start(Activity activity, Intent send) {
