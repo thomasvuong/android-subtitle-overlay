@@ -135,6 +135,9 @@
     <include
         android:id="@+id/smartCorrectionRow"
         layout="@layout/setting_row_toggle" />
+    <include
+        android:id="@+id/recordVoiceRow"
+        layout="@layout/setting_row_toggle" />
 </LinearLayout>
 </ScrollView>
     </androidx.constraintlayout.widget.ConstraintLayout>

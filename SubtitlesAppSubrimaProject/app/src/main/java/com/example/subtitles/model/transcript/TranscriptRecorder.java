@@ -6,6 +6,8 @@ import android.os.Looper;
 import android.util.Log;
 import android.widget.Toast;
 
+import com.example.subtitles.model.audio.AacFileEncoder;
+import com.example.subtitles.model.audio.SessionAudio;
 import com.example.subtitles.model.transcription.speaker.VoiceMemory;
 import com.example.subtitles.model.transcription.speaker.VoiceSession;
 
@@ -20,6 +22,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
+import java.util.function.BooleanSupplier;
 import java.util.function.LongSupplier;
 
 /**
@@ -30,6 +33,9 @@ public final class TranscriptRecorder {
 
     private static final String TAG = "TranscriptRecorder";
     /** After a silence this long the next sentence belongs to another conversation. */
+    public static final String PREF_RECORD_VOICE = "pref_record_voice";
+    private static final String PREFS = "subrima_prefs";
+    private static final int SAMPLE_RATE = 16000;
     static final long NEW_FILE_AFTER_MILLIS = 10 * 60 * 1000L;
 
     /** How often the voices of a running session are written, so a killed app loses little. */
@@ -95,6 +101,9 @@ public final class TranscriptRecorder {
     private final TranscriptStore store;
     private final Sink sink;
     private final LongSupplier clock;
+    /** Records the voice of the running session; null: never. */
+    private volatile SessionAudio audio;
+    private BooleanSupplier recordVoice = () -> false;
 
     private boolean active;
     private int sessionNumber;
@@ -132,6 +141,12 @@ public final class TranscriptRecorder {
                     TranscriptStore store = new TranscriptStore(new File(app.getFilesDir(), "transcripts"));
                     TranscriptRecorder created = new TranscriptRecorder(store, new AndroidSink(app), System::currentTimeMillis);
                     created.setVoices(VoiceMemory.getInstance(app));
+                    File dir = new File(app.getFilesDir(), "transcripts");
+                    SessionAudio.deleteLeftovers(dir);
+                    created.setAudio(new SessionAudio(dir, f -> new AacFileEncoder(f, SAMPLE_RATE),
+                                    (what, e) -> Log.e(TAG, "Recording: " + what, e)),
+                            () -> app.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                                    .getBoolean(PREF_RECORD_VOICE, false));
                     instance = created;
                 }
                 local = instance;
@@ -144,16 +159,39 @@ public final class TranscriptRecorder {
         voices = v;
     }
 
+    /** @param recordVoice read when a session starts: whether to record it */
+    synchronized void setAudio(SessionAudio audio, BooleanSupplier recordVoice) {
+        this.audio = audio;
+        this.recordVoice = recordVoice;
+    }
+
+    /** Microphone samples of the running session; called on the microphone thread. */
+    public void acceptAudio(short[] pcm, int length) {
+        SessionAudio running = audio;
+        if (running != null) running.accept(pcm, length);
+    }
+
+    /** The recording gets the name of the file it belongs to, or is dropped if there is none. */
+    private void endAudio() {
+        if (audio != null) audio.end(currentId);
+    }
+
+    private void startAudio() {
+        if (audio != null && recordVoice.getAsBoolean()) audio.start(startMillis);
+    }
+
     public TranscriptStore store() {
         return store;
     }
 
     public synchronized void begin() {
         finishVoices(); // a quick restart skips finish()
+        endAudio();
         active = true;
         sessionNumber++;
         startMillis = clock.getAsLong();
         leaveFile();
+        startAudio();
         pendingName = "";
         speakerNames = new TreeMap<>();
         namedByUser.clear();
@@ -170,6 +208,7 @@ public final class TranscriptRecorder {
     public synchronized void finish() {
         if (active) announceSaved();
         finishVoices();
+        endAudio();
         active = false;
         currentId = null;
         pendingName = "";
@@ -466,9 +505,11 @@ public final class TranscriptRecorder {
         if (!active || currentId == null) return;
         announceSaved();
         finishVoices();
+        endAudio();
         sessionNumber++;
         startMillis = clock.getAsLong();
         leaveFile();
+        startAudio();
         pendingName = "";
         errorReported = false;
     }

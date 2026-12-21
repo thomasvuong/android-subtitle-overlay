@@ -138,6 +138,7 @@ public class transcriptManager {
             public void onAudioChunk(short[] pcm, int length) {
                 try {
                     if (!running.get()) return;
+                    TranscriptRecorder.getInstance(context).acceptAudio(pcm, length);
 
                     // Wrap captured audio chunk into TaggedAudioChunk
                     TaggedAudioChunk chunk = new TaggedAudioChunk(Arrays.copyOf(pcm, length), (long) chunckCounter * StreamAudioCapturer.chunkSizeMs);
