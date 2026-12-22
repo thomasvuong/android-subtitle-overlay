@@ -7,6 +7,17 @@ plugins {
     alias(libs.plugins.android.application)
 }
 
+// Optional built-in pairing code for the owner's own builds: `phude.pairing=phude1:...` in
+// local.properties (gitignored). Builds without it get "" and need a pasted code, as before.
+def phudePairing = {
+    def props = new Properties()
+    def f = rootProject.file('local.properties')
+    if (f.exists()) f.withInputStream { props.load(it) }
+    def raw = (props.getProperty('phude.pairing') ?: '').replaceAll('\\s+', '')
+    // A pairing code is "phude1:" + base64url; anything else is dropped rather than escaped.
+    raw ==~ /phude1:[A-Za-z0-9_=-]*/ ? raw : ''
+}()
+
 // ----------------------------------------------------------------------------
 // Android Configuration Block
 // ----------------------------------------------------------------------------
@@ -33,6 +44,9 @@ android {
 
         // Test runner for instrumentation tests
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
+
+        // Built-in pairing code (see phudePairing above); "" when not set.
+        buildConfigField "String", "DEFAULT_PAIRING", "\"${phudePairing}\""
 
         // NDK configuration for cross-compiling native libraries
         ndk {
@@ -65,6 +79,10 @@ android {
     // Compile Options
     // ----------------------------------------------------------------------------
     // Sets Java compatibility for source and target to Java 11 for all modules.
+    buildFeatures {
+        buildConfig true
+    }
+
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_11
         targetCompatibility = JavaVersion.VERSION_11
