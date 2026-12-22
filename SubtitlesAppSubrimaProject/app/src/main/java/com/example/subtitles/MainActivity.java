@@ -36,6 +36,7 @@ import androidx.appcompat.app.AlertDialog;
 
 import com.example.subtitles.model.audio.AudioCaptureService;
 import com.example.subtitles.model.audio.StreamAudioCapturer;
+import com.example.subtitles.model.send.SendSettings;
 import com.example.subtitles.util.AssetUtils;
 import com.example.subtitles.view.overlay.FloatingToggleButtonService;
 import com.example.subtitles.view.overlay.SubtitleOverlayService;
@@ -64,6 +65,9 @@ public class MainActivity extends AppCompatActivity {
 
     /// Request codes
     private static final int REQUEST_RECORD_AUDIO = 1001;
+    private static final int REQUEST_NOTIFICATIONS = 1002;
+    /// Set once the notification permission was asked, so it is never asked again on start
+    private static final String PREF_NOTIFICATIONS_ASKED = "pref_notifications_asked";
     private static final int SYSTEM_ALERT_WINDOW_PERMISSION = 5678;
 
     /// System service for screen capture
@@ -225,6 +229,8 @@ public class MainActivity extends AppCompatActivity {
                     new String[]{Manifest.permission.RECORD_AUDIO},
                     REQUEST_RECORD_AUDIO
             );
+        } else {
+            askForNotificationsOnce();
         }
 
         // Initialize the MainPipeline in a background thread
@@ -589,7 +595,26 @@ public class MainActivity extends AppCompatActivity {
                         Toast.LENGTH_LONG).show();
                 resetTranscriptionButton();
             }
+            askForNotificationsOnce(); // after the mic question, so the two dialogs never overlap
         }
+    }
+
+    /**
+     * Sessions are sent to the secretary automatically; when the home computer cannot be reached
+     * a notification offers to send by e-mail, which needs this permission on Android 13+.
+     * Asked once; a refusal changes nothing else and never holds up the subtitles.
+     */
+    private void askForNotificationsOnce() {
+        if (Build.VERSION.SDK_INT < 33) return;
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS)
+                == PackageManager.PERMISSION_GRANTED) return;
+        SendSettings send = new SendSettings(this);
+        if (!send.autoSend() || send.pairing() == null) return;
+        SharedPreferences prefs = getSharedPreferences(SendSettings.PREFS, MODE_PRIVATE);
+        if (prefs.getBoolean(PREF_NOTIFICATIONS_ASKED, false)) return;
+        prefs.edit().putBoolean(PREF_NOTIFICATIONS_ASKED, true).apply();
+        ActivityCompat.requestPermissions(this,
+                new String[]{Manifest.permission.POST_NOTIFICATIONS}, REQUEST_NOTIFICATIONS);
     }
 
     @Override

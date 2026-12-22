@@ -36,6 +36,8 @@ final class SendSettingsSection {
     private TextView pairingState;
     private TextView pairingResult;
     private TextView testResult;
+    private TextView advanced;
+    private View advancedBody;
 
     SendSettingsSection(AppCompatActivity activity) {
         this.activity = activity;
@@ -44,6 +46,7 @@ final class SendSettingsSection {
 
     void setup() {
         autoSend = toggle(R.id.autoSendRow, R.string.send_auto);
+        // On by default: with a built-in pairing the app sends without any setup.
         autoSend.setChecked(settings.autoSend() && settings.pairing() != null);
         autoSend.setOnCheckedChangeListener((btn, checked) -> onAutoSend(checked));
 
@@ -56,6 +59,9 @@ final class SendSettingsSection {
         testResult = activity.findViewById(R.id.tvTestResult);
         activity.findViewById(R.id.btnPastePairing).setOnClickListener(v -> pastePairing());
         activity.findViewById(R.id.btnTestConnection).setOnClickListener(v -> testConnection());
+        advanced = activity.findViewById(R.id.tvSendAdvanced);
+        advancedBody = activity.findViewById(R.id.sendAdvancedBody);
+        advanced.setOnClickListener(v -> toggleAdvanced());
         showPairing();
     }
 
@@ -69,9 +75,15 @@ final class SendSettingsSection {
         return row.findViewById(R.id.switchValue);
     }
 
+    private void toggleAdvanced() {
+        boolean open = advancedBody.getVisibility() != View.VISIBLE;
+        advancedBody.setVisibility(open ? View.VISIBLE : View.GONE);
+        advanced.setText(open ? R.string.send_advanced_open : R.string.send_advanced_closed);
+    }
+
     private void onAutoSend(boolean checked) {
         if (checked && settings.pairing() == null) {
-            show(pairingResult, activity.getString(R.string.send_need_pairing));
+            show(testResult, activity.getString(R.string.send_need_pairing));
             autoSend.setChecked(false); // calls this again with false
             return;
         }
@@ -89,7 +101,7 @@ final class SendSettingsSection {
     }
 
     void onNotificationsAnswer(boolean granted) {
-        if (!granted) show(pairingResult, activity.getString(R.string.send_notifications_off));
+        if (!granted) show(testResult, activity.getString(R.string.send_notifications_off));
     }
 
     private void pastePairing() {
@@ -125,16 +137,15 @@ final class SendSettingsSection {
 
     private void save(String code) {
         settings.savePairing(code);
-        show(pairingResult, activity.getString(R.string.send_paired));
+        show(pairingResult, activity.getString(R.string.send_pairing_saved));
         showPairing();
+        autoSend.setChecked(settings.autoSend()); // was held off while there was no pairing
     }
 
+    /** Built-in or pasted, the reader only needs to know whether the home computer is set up. */
     private void showPairing() {
-        Pairing p = settings.pairing();
-        String mail = Pairing.maskMail(settings.fallbackMail());
-        if (p == null) pairingState.setText(R.string.send_not_paired);
-        else if (mail.isEmpty()) pairingState.setText(R.string.send_paired);
-        else pairingState.setText(activity.getString(R.string.send_paired_mail, mail));
+        pairingState.setText(settings.pairing() == null
+                ? R.string.send_not_paired : R.string.send_paired);
     }
 
     private void testConnection() {
@@ -150,7 +161,7 @@ final class SendSettingsSection {
                 new MacClient(p, new UrlConnectionHttp(), settings).checkHealth();
                 result = activity.getString(R.string.send_test_ok);
             } catch (IOException | RuntimeException e) {
-                String why = e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();
+                String why = activity.getString(SendCheckReason.of(e));
                 result = activity.getString(R.string.send_test_failed, why);
             }
             String shown = result;
